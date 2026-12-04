@@ -136,3 +136,22 @@ What we tried, what we found, what we decided and why. Newest entries at the bot
      caught human sentences like "the computer analysis views this move as an inaccuracy";
      made case-sensitive. Result 807 rows (0.8%), including human comments that end with a
      pasted engine line (kept as engine output: the text is partly machine-made).
+3. **Long comments (> 40 words) are kept**, and how is an ablation: `cleaning.long_comments`
+   = `truncate` (default) or `drop`. Each mode writes to `data/processed/<mode>/`; the game
+   split does not depend on the mode, so both datasets have the same train/val/test games.
+   - `drop`: flagged `too_long` (the phase-1 behaviour).
+   - `truncate`: keep the first 2 sentences. A sentence splitter for chess text was needed: a
+     naive split on ". " breaks "21. Rd2" and "8. ... Ke8"; periods after move numbers,
+     abbreviations ("e.g.") and single letters are not boundaries, and letter-less fragments
+     (a leading "!") are merged into the next sentence.
+   - Truncated comments are still long: only 56% of them fit in 40 words, and 9% of long
+     comments are a single sentence that cannot be cut. So in truncate mode `too_long` means
+     "> 80 words after truncation" (`cleaning.truncate.max_words`), 97% fit. **To confirm.**
+   - Manual review of 30 random truncations: ~27 read as a complete comment; misses are a cut
+     inside a quotation, an engine dump (now flagged anyway), and setups whose payoff is in
+     sentence 3. In 32% of cases the 3rd sentence starts with a connective/pronoun ("But",
+     "This"), so the cut text sometimes continues an idea.
+   - Flags are computed on the final text, so truncation also removes trailing chat ("hope
+     you enjoyed", chatty 3.8% -> 2.8%) and sometimes the only chess words (no_chess_vocab
+     13.2% -> 13.9%).
+   - A `truncated` column marks rows whose text was actually shortened (11,756).

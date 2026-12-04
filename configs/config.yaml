@@ -3,7 +3,7 @@ seed: 42
 
 paths:
   raw_dir: data/raw
-  processed_dir: data/processed
+  processed_dir: data/processed   # one sub-folder per long_comments mode
   raw_files: [chess_train.csv, chess_test.csv]   # merged, then re-split by game
 
 dataset:
@@ -16,7 +16,13 @@ split:            # fractions of *games* (not rows); must sum to 1
 
 cleaning:
   min_words: 3            # comments with fewer words are flagged too_short
-  max_words: 40           # comments with more words are flagged too_long
+  max_words: 40           # comments with more words are "long"
+  long_comments: truncate # what to do with long comments (ablation):
+                          #   drop:     flag them too_long (excluded from clean)
+                          #   truncate: keep their first sentences (settings below)
+  truncate:
+    max_sentences: 2
+    max_words: 80         # a truncated comment still longer than this is flagged too_long
   fix_glued_words: true
   glued:
     min_token_len: 4      # shorter tokens are never split

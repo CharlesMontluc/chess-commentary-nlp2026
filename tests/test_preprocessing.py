@@ -5,6 +5,7 @@ import pandas as pd
 import pytest
 
 from src.preprocessing import (
+    add_comment_columns,
     add_move_columns,
     assign_splits,
     clean_comment,
@@ -17,6 +18,8 @@ from src.preprocessing import (
     normalise_whitespace,
     parse_concepts,
     replay_move,
+    split_sentences,
+    truncate_comment,
 )
 
 START = chess.STARTING_FEN
@@ -106,7 +109,14 @@ def test_fix_glued_words_leaves_correct_text_untouched(text: str) -> None:
     assert fix_glued_words(text) == text
 
 
-CLEANING_CFG = {"fix_glued_words": True, "glued": {"min_token_len": 4, "unknown_zipf": 1.0, "piece_zipf": 3.0}}
+CLEANING_CFG = {
+    "fix_glued_words": True,
+    "glued": {"min_token_len": 4, "unknown_zipf": 1.0, "piece_zipf": 3.0},
+    "min_words": 3,
+    "max_words": 40,
+    "long_comments": "truncate",
+    "truncate": {"max_sentences": 2, "max_words": 80},
+}
 
 
 def test_clean_comment_skips_non_english_comments() -> None:
@@ -115,6 +125,56 @@ def test_clean_comment_skips_non_english_comments() -> None:
     assert clean_comment(portuguese, CLEANING_CFG) == portuguese  # not "bran cas", "jog a do"
     assert looks_english("Mate in 1. The rook is pinned.")  # chess words are shared, no vote
     assert clean_comment("  thethreat  is  real ", CLEANING_CFG) == "the threat is real"
+
+
+# ---------------------------------------------------------------- long comments
+
+
+def test_split_sentences_ignores_move_numbers_and_abbreviations() -> None:
+    text = "21. Rd2 was bad. Better was 21... Nf6, e.g. Black keeps control. White then plays 8. ... Ke8 here."
+    assert split_sentences(text) == [
+        "21. Rd2 was bad.",
+        "Better was 21... Nf6, e.g. Black keeps control.",
+        "White then plays 8. ... Ke8 here.",
+    ]
+
+
+def test_split_sentences_merges_annotation_glyphs() -> None:
+    assert split_sentences("! The pin hurts. Black is lost.") == ["! The pin hurts.", "Black is lost."]
+
+
+def test_truncate_comment_keeps_first_sentences() -> None:
+    assert truncate_comment("One idea. Two ideas! Three? Four.", 2) == "One idea. Two ideas!"
+    assert truncate_comment("Only one sentence here", 2) == "Only one sentence here"
+
+
+def _comment_frame(comments: list[str]) -> pd.DataFrame:
+    n = len(comments)
+    return pd.DataFrame(
+        {"comment": comments, "game_id": [f"g{i}" for i in range(n)], "move_number": [1] * n, "mover": ["white"] * n}
+    )
+
+
+LONG_TWO_PARTS = "The knight is pinned to the queen. " * 3 + "White should break the pin with h3 now."  # 4 sentences, 29 words
+
+
+def test_long_comment_modes() -> None:
+    long_comment = LONG_TWO_PARTS + " Then the bishop retreats to g4 or h5 and the attack slows."  # 5 sentences, 41 words
+    one_long_sentence = "This " + "very " * 90 + "long move is bad."  # 1 sentence, > 80 words
+
+    truncate = add_comment_columns(_comment_frame([long_comment, one_long_sentence]), CLEANING_CFG)
+    assert truncate.loc[0, "comment"] == "The knight is pinned to the queen. The knight is pinned to the queen."
+    assert truncate["truncated"].tolist() == [True, False]
+    assert truncate["too_long"].tolist() == [False, True]  # cannot be cut, still > 80 words
+    assert truncate.loc[0, "comment_raw"] == long_comment  # raw text kept
+
+    drop = add_comment_columns(_comment_frame([long_comment]), {**CLEANING_CFG, "long_comments": "drop"})
+    assert drop.loc[0, "comment"] == long_comment
+    assert drop["truncated"].tolist() == [False]
+    assert drop["too_long"].tolist() == [True]
+
+    with pytest.raises(ValueError):
+        add_comment_columns(_comment_frame([long_comment]), {**CLEANING_CFG, "long_comments": "keep"})
 
 
 def test_normalise_whitespace() -> None:

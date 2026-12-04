@@ -4,11 +4,13 @@ Steps (each one is a small function so it can be unit-tested):
   1. load_raw            merge the two official CSVs (their split leaks games, we re-split)
   2. add_move_columns    replay every move with python-chess to check legality
   3. parse_concepts      turn the concepts string into a list of names, flag malformed ones
-  4. clean_comment       normalise whitespace, split glued words ("thethreat" -> "the threat")
+  4. clean_comment       normalise whitespace, split glued words ("thethreat" -> "the threat");
+                         truncate_comment keeps the first sentences of long comments
   5. add_comment_columns quality flags (too_short, too_long, no_chess_vocab, chatty,
                          non_english, engine_output, duplicate)
   6. assign_splits       70/10/20 split by game_id (deterministic, independent of row order)
-  7. build_dataset       all of the above -> data/processed/{train,val,test}.parquet
+  7. build_dataset       all of the above -> data/processed/<mode>/{train,val,test}.parquet
+                         (<mode> = how long comments are handled: drop or truncate)
 
 Run the whole pipeline with:  python -m src.preprocessing
 """
@@ -369,6 +371,49 @@ def clean_comment(text: str, cleaning_cfg: dict) -> str:
     return text
 
 
+# Sentence splitting for the "truncate" mode. A boundary is . ! or ? followed by a
+# space and a capital letter, except after a move number ("21. Rd2", "8. ... Ke8"),
+# an abbreviation ("e.g. Nf3") or a single letter.
+_SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?])\s+(?=[\"'(]?[A-Z])")
+_MOVE_NUMBER = re.compile(r"\d+\.*")
+ABBREVIATIONS = {"e.g", "i.e", "vs", "etc", "mr", "mrs", "dr", "st", "cf", "approx"}
+
+
+def split_sentences(text: str) -> list[str]:
+    """Split a comment into sentences, without breaking chess move numbers.
+
+    Fragments without any word (a leading "!" or "??" annotation) are merged into
+    the following sentence.
+    """
+    sentences, start = [], 0
+    for boundary in _SENTENCE_BOUNDARY.finditer(text):
+        tokens = text[start : boundary.start()].split()
+        last = tokens[-1] if tokens else ""
+        before_last = tokens[-2] if len(tokens) > 1 else ""
+        is_move_number = _MOVE_NUMBER.fullmatch(last) or (
+            set(last) == {"."} and _MOVE_NUMBER.fullmatch(before_last)  # "8. ... Ke8"
+        )
+        core = last.rstrip(".!?").lower()
+        if is_move_number or core in ABBREVIATIONS or re.fullmatch(r"[a-z]", core):
+            continue
+        sentences.append(text[start : boundary.start()])
+        start = boundary.end()
+    sentences.append(text[start:])
+
+    merged: list[str] = []
+    for sentence in sentences:
+        if merged and not re.search(r"[A-Za-z]{2}", merged[-1]):
+            merged[-1] = f"{merged[-1]} {sentence}"
+        else:
+            merged.append(sentence)
+    return merged
+
+
+def truncate_comment(text: str, max_sentences: int) -> str:
+    """Keep only the first `max_sentences` sentences of a comment."""
+    return " ".join(split_sentences(text)[:max_sentences])
+
+
 # ---------------------------------------------------------------------------
 # 5. Quality flags (we flag, we never delete)
 # ---------------------------------------------------------------------------
@@ -379,16 +424,40 @@ FLAG_COLUMNS = [
 ]
 
 
-def add_comment_columns(df: pd.DataFrame, cleaning_cfg: dict) -> pd.DataFrame:
-    """Add `comment_raw`, the cleaned `comment`, `n_words` and the comment flags.
+LONG_COMMENT_MODES = ("drop", "truncate")
 
-    The raw text is kept so we can later compare training on raw vs clean data.
+
+def add_comment_columns(df: pd.DataFrame, cleaning_cfg: dict) -> pd.DataFrame:
+    """Add `comment_raw`, the cleaned `comment`, `truncated`, `n_words` and the comment flags.
+
+    Comments longer than `max_words` are handled by `long_comments`:
+      * "drop": they are flagged too_long (so excluded from the clean subset);
+      * "truncate": they are cut to their first `truncate.max_sentences` sentences, and
+        only flagged too_long if still longer than `truncate.max_words`.
+    All flags are computed on the final comment text. The raw text is kept so we can
+    compare training on raw vs clean data.
     """
+    mode = cleaning_cfg["long_comments"]
+    if mode not in LONG_COMMENT_MODES:
+        raise ValueError(f"long_comments must be one of {LONG_COMMENT_MODES}, got {mode!r}")
+
     df = df.rename(columns={"comment": "comment_raw"})
     df["comment"] = [clean_comment(c, cleaning_cfg) for c in df["comment_raw"]]
+    long = df["comment"].str.split().str.len() > cleaning_cfg["max_words"]
+    if mode == "truncate":
+        n_sentences = cleaning_cfg["truncate"]["max_sentences"]
+        cut = df.loc[long, "comment"].map(lambda c: truncate_comment(c, n_sentences))
+        # True only where truncation really shortened the text (one long sentence cannot be cut).
+        df["truncated"] = (cut != df.loc[long, "comment"]).reindex(df.index, fill_value=False)
+        df.loc[long, "comment"] = cut
+        word_limit = cleaning_cfg["truncate"]["max_words"]
+    else:
+        df["truncated"] = False
+        word_limit = cleaning_cfg["max_words"]
+
     df["n_words"] = df["comment"].str.split().str.len()
     df["too_short"] = df["n_words"] < cleaning_cfg["min_words"]
-    df["too_long"] = df["n_words"] > cleaning_cfg["max_words"]
+    df["too_long"] = df["n_words"] > word_limit
     df["no_chess_vocab"] = ~df["comment"].map(has_chess_vocab)
     df["chatty"] = df["comment"].map(is_chatty)
     df["non_english"] = ~df["comment"].map(looks_english)
@@ -450,7 +519,8 @@ def assign_splits(game_ids: pd.Series, ratios: dict[str, float], seed: int) -> p
 
 OUTPUT_COLUMNS = [
     "split", "game_id", "move_number", "mover", "side_to_move", "previous_fen", "move_san",
-    "move_uci", "fen", "comment", "comment_raw", "n_words", "concepts", "concepts_malformed",
+    "move_uci", "fen", "comment", "comment_raw", "truncated", "n_words", "concepts",
+    "concepts_malformed",
     *FLAG_COLUMNS, "is_clean", "source_file",
 ]
 
@@ -482,21 +552,32 @@ def write_splits(df: pd.DataFrame, out_dir: Path) -> None:
               f"{part['game_id'].nunique():5,} games")
 
 
-def load_split(name: str, clean: bool = True, processed_dir: str | Path | None = None) -> pd.DataFrame:
-    """Load a processed split; by default only the clean rows."""
-    processed_dir = Path(processed_dir) if processed_dir else REPO_ROOT / "data" / "processed"
-    df = pd.read_parquet(processed_dir / f"{name}.parquet")
+def processed_dir_for(config: dict, mode: str | None = None) -> Path:
+    """Folder of the processed files for a long-comment mode (default: the config's mode)."""
+    mode = mode or config["cleaning"]["long_comments"]
+    return REPO_ROOT / config["paths"]["processed_dir"] / mode
+
+
+def load_split(name: str, clean: bool = True, mode: str | None = None,
+               config: dict | None = None) -> pd.DataFrame:
+    """Load a processed split; by default only the clean rows of the config's mode."""
+    config = config or load_config()
+    df = pd.read_parquet(processed_dir_for(config, mode) / f"{name}.parquet")
     return df[df["is_clean"]].reset_index(drop=True) if clean else df
 
 
 def main() -> None:
-    """Command-line entry point: build the dataset and write data/processed/*.parquet."""
+    """Command-line entry point: build the dataset and write data/processed/<mode>/*.parquet."""
     parser = argparse.ArgumentParser(description="Build the processed dataset.")
     parser.add_argument("--config", default=DEFAULT_CONFIG, type=Path)
+    parser.add_argument("--long-comments", choices=LONG_COMMENT_MODES,
+                        help="override cleaning.long_comments from the config")
     args = parser.parse_args()
     config = load_config(args.config)
-    df = build_dataset(config)
-    write_splits(df, REPO_ROOT / config["paths"]["processed_dir"])
+    if args.long_comments:
+        config["cleaning"]["long_comments"] = args.long_comments
+    print(f"long_comments = {config['cleaning']['long_comments']}")
+    write_splits(build_dataset(config), processed_dir_for(config))
 
 
 if __name__ == "__main__":
