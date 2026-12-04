@@ -179,3 +179,24 @@ What we tried, what we found, what we decided and why. Newest entries at the bot
 
 Clean rows per split, truncate / drop: train 54,191 / 44,630; val 7,869 / 6,376;
 test 15,405 / 12,561. Concepts: 64.1% of rows empty, 1,993 rows with 2-5 concepts (repaired).
+
+## Evaluation protocol (final, before phase 2)
+- **Single test set for every model:** the drop-mode clean test split, 12,561 rows
+  (`load_split("test", mode="drop")`). It is a strict subset of the truncate-mode clean test.
+  **Limitation:** it contains no comment over 40 words (max 40), so performance on long
+  comments is not measured, including for models trained on truncated long comments.
+- Train data varies by experiment (raw vs clean, truncate vs drop, with vs without concepts);
+  the test set never does.
+- **Main breakdown, seen vs unseen:** a test row is *seen* if its (position, move) pair also
+  appears in the train split. Position = the first 4 FEN fields of `previous_fen` (board, side
+  to move, castling, en passant); the two move counters are ignored because the same position
+  reached at another move number is still the same position. "Train split" = all train rows,
+  flagged or not, so the breakdown is the same for every model.
+  - Seen: **762 / 12,561 (6.1%)**, unseen: 11,799. With the full FEN (counters included):
+    722 (5.7%). Against clean train only: 671 (drop) / 706 (truncate).
+  - The seen bucket is small, so its confidence intervals will be wide.
+- **Secondary breakdown, game phase:** full move <= 10 vs > 10, using the move's *own* number
+  (counter of `previous_fen`; the dataset's `move_number` is one too high for black moves).
+  <= 10: 3,363 (26.8%), > 10: 9,198. Seen rows are almost all early: 735 of 762.
+- Bootstrap 95% confidence intervals for every metric, fixed seed; both breakdowns reported
+  for every model.
