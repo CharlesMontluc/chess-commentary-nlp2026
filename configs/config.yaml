@@ -31,3 +31,18 @@ cleaning:
 
 concepts:
   repair_malformed: true  # malformed strings are the 2-5 concept rows written as numpy reprs (NOTES.md)
+
+engine:                   # Stockfish features (src/engine_features.py)
+  path: stockfish         # binary on PATH (tested with Stockfish 19)
+  depth: 14               # fixed depth: deterministic, unlike a time limit
+  threads: 1              # one thread per worker, also for determinism
+  hash_mb: 16
+  workers: 7              # parallel engine processes
+  mate_cp: 1000           # evaluations are clipped to +/- mate_cp; a forced mate counts as +/- mate_cp
+  pv_plies: 4             # plies of the engine's reply line used to measure material won/lost
+  thresholds:             # centipawn loss of the played move vs the engine's best move
+    inaccuracy: 50
+    mistake: 100
+    blunder: 300
+  cache_dir: data/processed/engine_cache
+  output: data/processed/engine_features.parquet

@@ -200,3 +200,46 @@ test 15,405 / 12,561. Concepts: 64.1% of rows empty, 1,993 rows with 2-5 concept
   <= 10: 3,363 (26.8%), > 10: 9,198. Seen rows are almost all early: 735 of 762.
 - Bootstrap 95% confidence intervals for every metric, fixed seed; both breakdowns reported
   for every model.
+
+## Phase 2: models and evaluation
+
+### Approved plan
+- **Final comparison:** template baseline, retrieval baseline, Flan-T5-base (full fine-tune),
+  Qwen2.5-0.5B (LoRA). The brief asks for 2-3 architectures.
+- Small sweep on Flan-T5-base: 3 learning rates, selected on val.
+- Ablations (one factor at a time vs the full model): with/without engine features,
+  with/without concepts, raw vs clean training data, truncate vs drop. If GPU time gets tight,
+  ablations run on Flan-T5-small, and base + Qwen are kept for the main comparison.
+- Training: config-driven script for Colab, checkpoints on Google Drive, resumable.
+- Metrics with bootstrap 95% CIs; **paired bootstrap tests** on the same test rows for every
+  comparison we claim (model vs baseline, each ablation vs full model).
+- Factuality checker: fork and pin claims are reported separately and kept only if their
+  hand-labelled accuracy is good.
+- Order: engine features -> two baselines -> evaluation -> **stop for review** before GPU work.
+
+### Step 0: Stockfish features (`src/engine_features.py`)
+- **Stockfish 19** (Homebrew), fixed **depth 14**, 1 thread per process, 7 processes. A new
+  game (`ucinewgame`, clears the hash table) before every position, so a position's result does
+  not depend on which positions were analysed before. Checked: same scores when re-run.
+  About 106 ms per position on an M2.
+- Every position before and after each move is analysed once (unique FENs), in chunks cached
+  to `data/processed/engine_cache/` so an interrupted run resumes.
+- **Conventions:** all scores from the point of view of the side that moved. Scores clipped to
+  +/-1000 cp, and a forced mate counts as +/-1000 cp; `mate_before`/`mate_after` keep the signed
+  distance to mate (positive = the mover mates, 0 = mate delivered). `cp_loss = max(0,
+  eval_before - eval_after)`; classes best (engine's first choice) / good / inaccuracy >= 50 /
+  mistake >= 100 / blunder >= 300.
+  - Consequence of the cap: in an already lost (or won) position both evals sit at the cap, so
+    every move gets cp_loss 0 ("good"). Missing a mate while staying above +1000 is not a loss.
+  - Before and after are separate searches, so the engine's own best move can show a small loss
+    (e.g. 28 cp), always below the inaccuracy threshold in the samples checked.
+- **Material along the engine line:** the move plus 4 plies of the engine's best reply line;
+  `pieces_lost_line` / `pieces_won_line` list captured piece types. This is what grounds
+  "drops the knight" / "wins a pawn".
+- **Pins** (`find_pins`): a bishop/rook/queen sees an enemy piece with a *more valuable* enemy
+  piece directly behind it (absolute pins to the king and relative pins). A skewer (more valuable
+  piece in front) is not a pin. Counted before and after the move.
+- **Forks** (`fork_targets`): the moved piece attacks at least two non-pawn enemy pieces that are
+  the king, more valuable than the attacker, or undefended.
+- Smoke test on 12 commented test moves: "Kd6 ?? ... Checkmate in 3" -> blunder, mate_after -3;
+  "O-O ??? White could have won a free rook" -> blunder, best move Bxh8.
