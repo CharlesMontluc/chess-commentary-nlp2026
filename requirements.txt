@@ -1,0 +1,17 @@
+# Pinned versions (tested with Python 3.13). New dependencies are added per phase.
+# --- data & preprocessing ---
+pandas==3.1.2
+numpy==2.5.5
+pyarrow==26.0.1
+chess==1.11.2          # python-chess: board representation, move legality
+wordninja==2.0.0       # splits glued words ("thethreat" -> "the threat")
+wordfreq==3.1.1        # English word frequencies, used as our vocabulary
+PyYAML==6.0.4
+datasets==5.2.0        # Hugging Face download (data/scripts/download_data.py)
+# --- exploration ---
+matplotlib==3.11.2
+jupyter==1.1.1
+ipykernel==7.4.0
+nbconvert==7.17.2
+# --- tests ---
+pytest==9.2.0

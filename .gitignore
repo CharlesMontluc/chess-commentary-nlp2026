@@ -221,3 +221,15 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# ---- Project-specific ----
+# Data files are never committed: they are downloaded with data/scripts/download_data.py
+data/raw/*
+!data/raw/.gitkeep
+data/processed/*
+!data/processed/.gitkeep
+# Model checkpoints are too large for git
+models/*
+!models/.gitkeep
+# macOS
+.DS_Store

@@ -1,0 +1,27 @@
+# Single source of configuration for the project.
+seed: 42
+
+paths:
+  raw_dir: data/raw
+  processed_dir: data/processed
+  raw_files: [chess_train.csv, chess_test.csv]   # merged, then re-split by game
+
+dataset:
+  hf_name: pilipolio/chess-positions-concepts
+
+split:            # fractions of *games* (not rows); must sum to 1
+  train: 0.7
+  val: 0.1
+  test: 0.2
+
+cleaning:
+  min_words: 3            # comments with fewer words are flagged too_short
+  max_words: 40           # comments with more words are flagged too_long
+  fix_glued_words: true
+  glued:
+    min_token_len: 4      # shorter tokens are never split
+    unknown_zipf: 1.0     # token is "unknown" (candidate for splitting) below this wordfreq zipf
+    piece_zipf: 3.0       # every piece of an accepted split must be at least this frequent
+
+concepts:
+  repair_malformed: false # see NOTES.md: malformed strings are numpy-style reprs
