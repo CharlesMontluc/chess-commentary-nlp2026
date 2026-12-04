@@ -109,3 +109,16 @@ What we tried, what we found, what we decided and why. Newest entries at the bot
 - `notebooks/exploration.ipynb` (executed, outputs saved). Reading its random samples found two
   of the issues above (non-English comments mangled, "enjoys" counted as chatty) and the
   multi-concept finding.
+
+### Open decisions (to confirm before phase 2)
+1. **Repair the multi-concept rows?** The 1,993 "malformed" strings are exactly the rows with
+   2-5 concepts. Recommendation: set `concepts.repair_malformed: true` (keeps the flag for
+   traceability). Only matters if concepts are used as a signal.
+2. **What counts as "clean"?** Currently: no flag at all, with `too_long` > 40 words. This
+   removes 16.6% of rows, often the richest annotations. `chatty` is narrow (3.8%, not ~20%),
+   and non-English (0.6%) and engine output (0.6%) are not flagged. Options: keep as is; add a
+   `non_english` flag; or for long comments keep the first sentence(s) instead of dropping them.
+3. **Evaluation set:** report final results on the clean test split (12,694 rows) for both the
+   raw-trained and the clean-trained model, so the ablation compares training data only.
+   For the retrieval baseline, 7.9% of rows share (position, move) with another row (mostly
+   openings): report opening/non-opening separately or exclude exact-position matches.
