@@ -1,0 +1,137 @@
+"""Text metrics, bootstrap confidence intervals and paired bootstrap tests.
+
+Every metric is turned into a function `score(indices) -> float` that computes the
+metric on a subset of test rows given by their indices. The bootstrap then only has
+to draw indices with replacement:
+  * bootstrap_ci: 95% interval of one system's score;
+  * paired_bootstrap: difference between two systems on the SAME resampled rows,
+    with a two-sided p-value.
+
+Corpus-level metrics (BLEU, chrF, distinct-n) are recomputed on each resample from
+per-row statistics, so the interval is for the corpus score itself, not for an
+average of sentence scores.
+"""
+
+from collections.abc import Callable, Sequence
+
+import numpy as np
+from rouge_score import rouge_scorer
+from sacrebleu.metrics import BLEU, CHRF
+
+ScoreFn = Callable[[np.ndarray], float]
+
+
+# ---------------------------------------------------------------------------
+# Metrics as functions of row indices
+# ---------------------------------------------------------------------------
+
+
+def _corpus_metric(metric: BLEU | CHRF, hyps: Sequence[str], refs: Sequence[str]) -> ScoreFn:
+    """Wrap a sacrebleu corpus metric. Per-row sufficient statistics are computed once;
+    a subset's score is computed from the sum of its rows' statistics.
+
+    `_extract_corpus_statistics` / `_compute_score_from_stats` are sacrebleu's own
+    internals for this (it uses them for its significance tests, sacrebleu 2.x).
+    """
+    stats = np.array(metric._extract_corpus_statistics(list(hyps), [list(refs)]), dtype=np.int64)
+    return lambda idx: metric._compute_score_from_stats(stats[idx].sum(axis=0).tolist()).score
+
+
+def bleu_fn(hyps: Sequence[str], refs: Sequence[str]) -> ScoreFn:
+    """Corpus BLEU (sacrebleu defaults: 13a tokenizer, up to 4-grams), 0-100."""
+    return _corpus_metric(BLEU(), hyps, refs)
+
+
+def chrf_fn(hyps: Sequence[str], refs: Sequence[str]) -> ScoreFn:
+    """Corpus chrF (character n-grams, more forgiving than BLEU for short texts), 0-100."""
+    return _corpus_metric(CHRF(), hyps, refs)
+
+
+def mean_fn(values: Sequence[float]) -> ScoreFn:
+    """Mean of a per-row value (ROUGE-L, BERTScore, length, ...)."""
+    values = np.asarray(values, dtype=float)
+    return lambda idx: float(values[idx].mean())
+
+
+def ratio_fn(numerators: Sequence[float], denominators: Sequence[float]) -> ScoreFn:
+    """Ratio of sums, e.g. claim precision = correct claims / all claims (NaN if no claim)."""
+    num, den = np.asarray(numerators, dtype=float), np.asarray(denominators, dtype=float)
+
+    def score(idx: np.ndarray) -> float:
+        total = den[idx].sum()
+        return float(num[idx].sum() / total) if total > 0 else float("nan")
+
+    return score
+
+
+def rouge_l(hyps: Sequence[str], refs: Sequence[str]) -> np.ndarray:
+    """Sentence-level ROUGE-L F1 for every row (0-1)."""
+    scorer = rouge_scorer.RougeScorer(["rougeL"], use_stemmer=True)
+    return np.array([scorer.score(r, h)["rougeL"].fmeasure for h, r in zip(hyps, refs)])
+
+
+def distinct_fn(hyps: Sequence[str], n: int) -> ScoreFn:
+    """Distinct-n: unique n-grams / all n-grams over the set of outputs (diversity, 0-1).
+
+    A system that always says "Good move." scores close to 0.
+    """
+    ids: dict[tuple[str, ...], int] = {}
+    per_row = []
+    for h in hyps:
+        tokens = h.lower().split()
+        per_row.append(np.array([ids.setdefault(tuple(tokens[i : i + n]), len(ids))
+                                 for i in range(len(tokens) - n + 1)], dtype=np.int64))
+
+    def score(idx: np.ndarray) -> float:
+        grams = np.concatenate([per_row[i] for i in idx]) if len(idx) else np.array([])
+        return float(len(np.unique(grams)) / len(grams)) if len(grams) else 0.0
+
+    return score
+
+
+def bertscore_f1(hyps: Sequence[str], refs: Sequence[str], model_type: str, batch_size: int = 64) -> np.ndarray:
+    """Sentence-level BERTScore F1 (rescaled with the baseline, so ~0 = unrelated text)."""
+    import torch
+    from bert_score import score
+
+    device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
+    _, _, f1 = score(list(hyps), list(refs), model_type=model_type, lang="en", rescale_with_baseline=True,
+                     batch_size=batch_size, device=device, verbose=False)
+    return f1.numpy()
+
+
+# ---------------------------------------------------------------------------
+# Bootstrap
+# ---------------------------------------------------------------------------
+
+
+def _resamples(n_rows: int, n_boot: int, seed: int) -> np.ndarray:
+    """`n_boot` index arrays drawn with replacement (same seed -> same resamples)."""
+    return np.random.default_rng(seed).integers(0, n_rows, size=(n_boot, n_rows))
+
+
+def bootstrap_ci(score: ScoreFn, n_rows: int, n_boot: int = 1000, seed: int = 42,
+                 alpha: float = 0.05) -> tuple[float, float, float]:
+    """Point estimate and percentile (1 - alpha) bootstrap interval of a score."""
+    point = score(np.arange(n_rows))
+    samples = np.array([score(idx) for idx in _resamples(n_rows, n_boot, seed)])
+    low, high = np.nanpercentile(samples, [100 * alpha / 2, 100 * (1 - alpha / 2)])
+    return point, float(low), float(high)
+
+
+def paired_bootstrap(score_a: ScoreFn, score_b: ScoreFn, n_rows: int, n_boot: int = 1000,
+                     seed: int = 42) -> dict[str, float]:
+    """Paired bootstrap test of system A vs system B on the same test rows.
+
+    Both systems are scored on the same resampled rows, so row difficulty cancels out.
+    Returns the observed difference (A - B), its 95% interval, and a two-sided p-value:
+    twice the share of resamples where the difference has the opposite sign (or is 0),
+    capped at 1.
+    """
+    all_rows = np.arange(n_rows)
+    delta = score_a(all_rows) - score_b(all_rows)
+    deltas = np.array([score_a(idx) - score_b(idx) for idx in _resamples(n_rows, n_boot, seed)])
+    deltas = deltas[~np.isnan(deltas)]
+    opposite = (deltas <= 0).mean() if delta > 0 else (deltas >= 0).mean()
+    low, high = np.percentile(deltas, [2.5, 97.5])
+    return {"delta": float(delta), "low": float(low), "high": float(high), "p_value": float(min(1.0, 2 * opposite))}

@@ -1,4 +1,5 @@
 # Pinned versions (tested with Python 3.13). New dependencies are added per phase.
+# Also needs the Stockfish binary on PATH (tested with Stockfish 19, `brew install stockfish`).
 # --- data & preprocessing ---
 pandas==3.1.2
 numpy==2.5.5
@@ -8,6 +9,12 @@ wordninja==2.0.0       # splits glued words ("thethreat" -> "the threat")
 wordfreq==3.1.1        # English word frequencies, used as our vocabulary
 PyYAML==6.0.4
 datasets==5.2.0        # Hugging Face download (data/scripts/download_data.py)
+# --- evaluation ---
+sacrebleu==2.6.0       # BLEU, chrF
+rouge-score==0.1.2     # ROUGE-L
+bert-score==0.3.13     # BERTScore
+torch==2.15.0
+transformers==5.26.0
 # --- exploration ---
 matplotlib==3.11.2
 jupyter==1.1.1
