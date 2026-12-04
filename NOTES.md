@@ -65,10 +65,10 @@ What we tried, what we found, what we decided and why. Newest entries at the bot
   words like "pin", "mate") and no notation (squares, SAN, castling). "move", "white" and
   "black" are deliberately *not* chess vocabulary. Added "position", "advantage" and
   "transpos" after reading samples ("Invading the heart of Black's position" was flagged).
-  Result 13.2%, close to the ~13% estimate.
+  Result 13.1%, close to the ~13% estimate.
 - `chatty`: regex for meta/social talk (thanks, please, R&C, enjoy, lol, emoticons, clock
   times, "annotation", site name). "thanks to" excluded (means "because of"), and "enjoys"
-  ("Black enjoys a space advantage", found in the notebook samples). Result 3.7%,
+  ("Black enjoys a space advantage", found in the notebook samples). Result 3.8%,
   much lower than the ~20% estimate. A broader definition (any first-person "I/my/me")
   would flag 39.5%, which is most of the human-style commentary. **Open decision.**
 - `duplicate`: same comment text (case-insensitive) as another row; one canonical copy
@@ -93,3 +93,19 @@ What we tried, what we found, what we decided and why. Newest entries at the bot
 - Output: `data/processed/{train,val,test}.parquet`, all columns, `comment` (cleaned) next
   to `comment_raw`. `load_split(name, clean=True)` loads a split. Note: the `concepts`
   list column comes back from parquet as a numpy array.
+
+### Final numbers (seed 42)
+| flag | rate |
+|---|---|
+| too_short | 6.7% |
+| too_long | 16.6% |
+| no_chess_vocab | 13.1% |
+| chatty | 3.8% |
+| duplicate | 4.1% |
+| illegal_move | 0.0% |
+| **any flag** | **34.5%**: 64,190 clean rows of 97,995 |
+
+### Exploration notebook
+- `notebooks/exploration.ipynb` (executed, outputs saved). Reading its random samples found two
+  of the issues above (non-English comments mangled, "enjoys" counted as chatty) and the
+  multi-concept finding.
