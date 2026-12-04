@@ -12,6 +12,7 @@ from src.preprocessing import (
     flag_duplicates,
     has_chess_vocab,
     is_chatty,
+    is_engine_output,
     looks_english,
     normalise_whitespace,
     parse_concepts,
@@ -136,6 +137,16 @@ def test_is_chatty() -> None:
     assert not is_chatty("Black takes the knight on f6")
     assert is_chatty("I hope you enjoyed the game")
     assert not is_chatty("Black enjoys a healthy space advantage")
+
+
+def test_is_engine_output() -> None:
+    assert is_engine_output("Alternative variation: 31. Nxf6 Qxf7 32. Qxc2 gxf6 $16")
+    assert is_engine_output("Mistake: +0.61 » 10. Nc3 Kc7 Best: +3.20 » 10. Nxe5")
+    assert is_engine_output("Computer Analysis: Mate in 5")
+    assert is_engine_output("(-2.82)")
+    assert not is_engine_output("Blunder: drops the knight after Qxf7")  # human style
+    assert not is_engine_output("The computer analysis views this move as an inaccuracy")
+    assert not is_engine_output("Fritz likes this move.")
 
 
 def test_flag_duplicates_keeps_one_and_ignores_row_order() -> None:

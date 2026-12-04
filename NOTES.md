@@ -127,3 +127,12 @@ What we tried, what we found, what we decided and why. Newest entries at the bot
 1. **Concepts:** repair the 1,993 multi-concept rows (`concepts.repair_malformed: true`), keep
    the `concepts_malformed` flag for traceability. Concepts will be a model input, with an
    ablation with vs without concept conditioning.
+2. **New flags `non_english` and `engine_output`**, both excluded from "clean".
+   - `non_english` = not `looks_english` (see above), 0.6%.
+   - `engine_output`: machine analysis pasted into comments (ChessBase "Alternative variation
+     ... $16", GameKnot "Mistake: +0.61 » ... Best: +3.20 »", "Computer Analysis: Mate in 5",
+     bare evals "(-2.82)"). A label only counts when followed by a numeric evaluation, so a
+     human "Blunder: drops the knight" is not flagged. First version was case-insensitive and
+     caught human sentences like "the computer analysis views this move as an inaccuracy";
+     made case-sensitive. Result 807 rows (0.8%), including human comments that end with a
+     pasted engine line (kept as engine output: the text is partly machine-made).

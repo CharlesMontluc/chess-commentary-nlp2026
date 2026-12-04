@@ -5,7 +5,8 @@ Steps (each one is a small function so it can be unit-tested):
   2. add_move_columns    replay every move with python-chess to check legality
   3. parse_concepts      turn the concepts string into a list of names, flag malformed ones
   4. clean_comment       normalise whitespace, split glued words ("thethreat" -> "the threat")
-  5. add_comment_columns quality flags (too_short, too_long, no_chess_vocab, chatty, duplicate)
+  5. add_comment_columns quality flags (too_short, too_long, no_chess_vocab, chatty,
+                         non_english, engine_output, duplicate)
   6. assign_splits       70/10/20 split by game_id (deterministic, independent of row order)
   7. build_dataset       all of the above -> data/processed/{train,val,test}.parquet
 
@@ -210,6 +211,17 @@ CHATTY_PATTERNS = re.compile(
     flags=re.IGNORECASE,
 )
 
+# Engine output pasted into comments: ChessBase "Alternative variation: ... $16",
+# GameKnot analysis "Mistake: +0.61 » 10. Nc3 ... Best: +3.20 »", "Computer Analysis:
+# Mate in 5", bare evaluations "(-2.82)". A label must be followed by a numeric
+# evaluation, so a human "Blunder: drops the knight" is not engine output; and the
+# match is case-sensitive so "the computer analysis says" is not either.
+ENGINE_PATTERNS = re.compile(
+    r"[Aa]lternative ?variation|\$\d+\b|Computer Analysis(?::| Move)|\[Comp:"
+    r"|\b(?:Inaccuracy|Mistake|Blunder|Best)\s*:\s*(?:[-+]\d+\.\d+|[-+]?Mate)"
+    r"|\(\s*[-+]?\d+\.\d\d\s*\)"
+)
+
 _QUOTES = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"'})
 
 
@@ -238,6 +250,11 @@ def has_chess_vocab(text: str) -> bool:
 def is_chatty(text: str) -> bool:
     """True if the comment matches one of the CHATTY_PATTERNS."""
     return CHATTY_PATTERNS.search(text) is not None
+
+
+def is_engine_output(text: str) -> bool:
+    """True if the comment contains machine-generated engine analysis (ENGINE_PATTERNS)."""
+    return ENGINE_PATTERNS.search(text) is not None
 
 
 @lru_cache(maxsize=None)
@@ -326,11 +343,12 @@ def _language_vote(word: str) -> int:
 def looks_english(text: str) -> bool:
     """False if the comment is clearly in another language (~0.6% of comments).
 
+    Used for the `non_english` flag and to skip the glued-word fixer.
+
     Each plain word votes for English or another language; chess words do not vote
     because they are shared ("mate", "rook" is Dutch). A comment is non-English if at
     least 3 words vote for another language and they outnumber the English votes.
-    Used only to skip the glued-word fixer: English pieces would mangle foreign words
-    ("brancas" -> "bran cas").
+    English pieces would mangle foreign words ("brancas" -> "bran cas").
     """
     votes = []
     for token in text.split():
@@ -355,7 +373,10 @@ def clean_comment(text: str, cleaning_cfg: dict) -> str:
 # 5. Quality flags (we flag, we never delete)
 # ---------------------------------------------------------------------------
 
-FLAG_COLUMNS = ["illegal_move", "too_short", "too_long", "no_chess_vocab", "chatty", "duplicate"]
+FLAG_COLUMNS = [
+    "illegal_move", "too_short", "too_long", "no_chess_vocab", "chatty", "non_english",
+    "engine_output", "duplicate",
+]
 
 
 def add_comment_columns(df: pd.DataFrame, cleaning_cfg: dict) -> pd.DataFrame:
@@ -370,6 +391,8 @@ def add_comment_columns(df: pd.DataFrame, cleaning_cfg: dict) -> pd.DataFrame:
     df["too_long"] = df["n_words"] > cleaning_cfg["max_words"]
     df["no_chess_vocab"] = ~df["comment"].map(has_chess_vocab)
     df["chatty"] = df["comment"].map(is_chatty)
+    df["non_english"] = ~df["comment"].map(looks_english)
+    df["engine_output"] = df["comment"].map(is_engine_output)
     df["duplicate"] = flag_duplicates(df)
     return df
 
