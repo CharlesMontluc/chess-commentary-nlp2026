@@ -46,3 +46,9 @@ engine:                   # Stockfish features (src/engine_features.py)
     blunder: 300
   cache_dir: data/processed/engine_cache
   output: data/processed/engine_features.parquet
+
+evaluation:               # src/evaluate.py
+  n_bootstrap: 1000       # resamples for confidence intervals and paired tests (seed: top-level seed)
+  bertscore_model: roberta-large
+  results_dir: results
+  labels_per_kind: 15     # claims per claim kind in the hand-labelling sample
