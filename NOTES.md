@@ -243,3 +243,25 @@ test 15,405 / 12,561. Concepts: 64.1% of rows empty, 1,993 rows with 2-5 concept
   the king, more valuable than the attacker, or undefended.
 - Smoke test on 12 commented test moves: "Kd6 ?? ... Checkmate in 3" -> blunder, mate_after -3;
   "O-O ??? White could have won a free rook" -> blunder, best move Bxh8.
+- **Bug found while testing the checker:** the first pin definition (any more valuable piece
+  behind) counted 1.e4 d5 2.Qg4 as "pinning" the g7 pawn to the g8 knight. Geometrically true,
+  but not what commentators call a pin, and so common that every pin claim would be "correct".
+  Now the piece behind must be the king or a more valuable rook/queen. Regression test added.
+  Features are rebuilt from the cached engine analyses (no new engine run).
+
+### Factuality checker (`src/factuality.py`)
+- Rule-based claim extraction (regex), each claim checked in three positions: before the move,
+  after it, and after the engine's best reply.
+- Core claims (main metric): `move_quality` (blunder/"??" needs cp_loss >= 300, mistake/"?" >= 100,
+  inaccuracy/"?!" >= 50, "good/best move"/"!" < 50), `check` (gives check / was in check),
+  `mate` (lenient: some mate exists - delivered, forced by the engine before or after the move
+  for either side, or a mate-in-1 threat), `material` (wins/loses/sacrifices/takes, with the
+  named piece, along the engine line), `notation` (each written move must be legal before the
+  move, after it, or after the engine reply).
+- Separate: `fork`, `pin` (lenient: one exists in any of the three positions).
+- Annotation glyphs count only at the start of the comment or attached to the played move:
+  a "?" in prose is usually a question ("Why not Nf3?").
+- "White"/"Black" just before a material verb sets who gains; otherwise the mover is assumed
+  ("I", "he" are ambiguous: a known error source).
+- Metrics: core claim precision (correct / all core claims), share of comments with at least
+  one false core claim, share with at least one core claim (coverage); per kind as well.

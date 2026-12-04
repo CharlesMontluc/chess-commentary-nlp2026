@@ -130,7 +130,10 @@ def find_pins(board: chess.Board) -> list[dict]:
     """All pins on the board, absolute (to the king) and relative (to a more valuable piece).
 
     A pin: a bishop, rook or queen looks along a line at an enemy piece, and behind that
-    piece (on the same line, nothing in between) stands a more valuable enemy piece.
+    piece (on the same line, nothing in between) stands the enemy king (absolute pin) or a
+    more valuable enemy rook or queen (relative pin). A pawn "pinned" to a knight or bishop
+    is not counted: it fits the geometry but is not what commentators call a pin, and it
+    is so common that almost every position would contain a "pin".
     Returns dicts with the pinning side and the names of the pinned and shielded pieces.
     """
     pins = []
@@ -146,6 +149,7 @@ def find_pins(board: chess.Board) -> list[dict]:
                     hits.append(other)
                 file, rank = file + d_file, rank + d_rank
             if (len(hits) == 2 and all(h.color != piece.color for h in hits)
+                    and hits[1].piece_type in (chess.KING, chess.QUEEN, chess.ROOK)
                     and PIECE_VALUES[hits[1].piece_type] > PIECE_VALUES[hits[0].piece_type]):
                 pins.append({"by": "white" if piece.color else "black",
                              "pinned": PIECE_NAMES[hits[0].piece_type], "to": PIECE_NAMES[hits[1].piece_type]})

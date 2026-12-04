@@ -26,6 +26,12 @@ def test_skewer_is_not_a_pin() -> None:
     assert find_pins(chess.Board("7k/3n4/2r5/1B6/8/8/8/K7 b - - 0 1")) == []
 
 
+def test_pawn_in_front_of_a_minor_piece_is_not_a_pin() -> None:
+    # After 1.e4 d5 2.Qg4 the queen looks at g7 with the g8 knight behind: not a pin.
+    board = chess.Board("rnbqkbnr/ppp1pppp/8/3p4/4P1Q1/8/PPPP1PPP/RNB1KBNR b KQkq - 1 2")
+    assert find_pins(board) == []
+
+
 def test_fork_targets() -> None:
     board = chess.Board("r3k3/2N5/8/8/8/8/8/4K3 b - - 0 1")  # Nc7 forks king and rook
     assert fork_targets(board, chess.C7) == ["king", "rook"]
