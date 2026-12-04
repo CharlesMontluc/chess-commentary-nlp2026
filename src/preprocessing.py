@@ -200,10 +200,11 @@ FUNCTION_WORDS = SHORT_WORDS | {
 
 # Chatty comments: talk about the annotation, the site or the reader rather than the
 # position (e.g. "Thanks for reading. Please R&C!", "Time: 32m"). "thanks to" is
-# excluded because it usually means "because of" ("weak thanks to the pin").
+# excluded because it usually means "because of" ("weak thanks to the pin"), and
+# "enjoys" because it describes the position ("Black enjoys a space advantage").
 CHATTY_PATTERNS = re.compile(
     r"\bthanks?\b(?! to\b)|\bthank you\b|\bplease\b|\br ?& ?c\b|\brate\b|\bcomments?\b"
-    r"|\benjoy|\bhope you\b|\bhello\b|\bhi\b|\bhey\b|\blol\b|\bhaha|\blmao\b"
+    r"|\benjoy(?:ed|ing)?\b|\bhope you\b|\bhello\b|\bhi\b|\bhey\b|\blol\b|\bhaha|\blmao\b"
     r"|[:;]-?[)(DPp](?!\w)|\btime\s*:|\b\d+\s*(?:m|min|mins|minutes|s|sec|secs|seconds)\b"
     r"|\bgameknot\b|\bannotat|\bblog\b|\bfollowers?\b",
     flags=re.IGNORECASE,
@@ -309,10 +310,42 @@ def fix_glued_words(text: str, min_len: int = 4, unknown_zipf: float = 1.0, piec
     return " ".join(tokens)
 
 
+# Languages compared with English by looks_english (the ones seen in the data).
+OTHER_LANGUAGES = ("es", "pt", "fr", "de", "it", "nl")
+
+
+@lru_cache(maxsize=None)
+def _language_vote(word: str) -> int:
+    """+1 if `word` is clearly more frequent in English, -1 if clearly more frequent in
+    another language (by more than 1 zipf point), 0 if it is shared ("is", "a")."""
+    english = _zipf(word)
+    other = max(zipf_frequency(word, lang) for lang in OTHER_LANGUAGES)
+    return 1 if english > other + 1 else -1 if other > english + 1 else 0
+
+
+def looks_english(text: str) -> bool:
+    """False if the comment is clearly in another language (~0.6% of comments).
+
+    Each plain word votes for English or another language; chess words do not vote
+    because they are shared ("mate", "rook" is Dutch). A comment is non-English if at
+    least 3 words vote for another language and they outnumber the English votes.
+    Used only to skip the glued-word fixer: English pieces would mangle foreign words
+    ("brancas" -> "bran cas").
+    """
+    votes = []
+    for token in text.split():
+        word = _TOKEN_PARTS.match(token).group(2)
+        if len(word) >= 2 and word.isalpha() and not is_chess_word(word):
+            votes.append(_language_vote(word.lower()))
+    n_other = votes.count(-1)
+    return not (n_other >= 3 and n_other > votes.count(1))
+
+
 def clean_comment(text: str, cleaning_cfg: dict) -> str:
-    """Full cleaning of one comment: whitespace normalisation, then glued-word fixing."""
+    """Full cleaning of one comment: whitespace normalisation, then glued-word fixing
+    (English comments only)."""
     text = normalise_whitespace(text)
-    if cleaning_cfg["fix_glued_words"]:
+    if cleaning_cfg["fix_glued_words"] and looks_english(text):
         g = cleaning_cfg["glued"]
         text = fix_glued_words(text, g["min_token_len"], g["unknown_zipf"], g["piece_zipf"])
     return text

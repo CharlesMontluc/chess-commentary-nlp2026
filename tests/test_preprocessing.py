@@ -7,10 +7,12 @@ import pytest
 from src.preprocessing import (
     add_move_columns,
     assign_splits,
+    clean_comment,
     fix_glued_words,
     flag_duplicates,
     has_chess_vocab,
     is_chatty,
+    looks_english,
     normalise_whitespace,
     parse_concepts,
     replay_move,
@@ -103,6 +105,17 @@ def test_fix_glued_words_leaves_correct_text_untouched(text: str) -> None:
     assert fix_glued_words(text) == text
 
 
+CLEANING_CFG = {"fix_glued_words": True, "glued": {"min_token_len": 4, "unknown_zipf": 1.0, "piece_zipf": 3.0}}
+
+
+def test_clean_comment_skips_non_english_comments() -> None:
+    portuguese = "Obviamente, se as brancas tivessem jogado Qd2, perderiam a torre de a1."
+    assert not looks_english(portuguese)
+    assert clean_comment(portuguese, CLEANING_CFG) == portuguese  # not "bran cas", "jog a do"
+    assert looks_english("Mate in 1. The rook is pinned.")  # chess words are shared, no vote
+    assert clean_comment("  thethreat  is  real ", CLEANING_CFG) == "the threat is real"
+
+
 def test_normalise_whitespace() -> None:
     assert normalise_whitespace("  a\n\tb   c ") == "a b c"
     assert normalise_whitespace("Black\u2019s move") == "Black's move"
@@ -121,6 +134,8 @@ def test_is_chatty() -> None:
     assert is_chatty("Time: 32m")
     assert not is_chatty("The pawn is weak thanks to the pin on c6")
     assert not is_chatty("Black takes the knight on f6")
+    assert is_chatty("I hope you enjoyed the game")
+    assert not is_chatty("Black enjoys a healthy space advantage")
 
 
 def test_flag_duplicates_keeps_one_and_ignores_row_order() -> None:

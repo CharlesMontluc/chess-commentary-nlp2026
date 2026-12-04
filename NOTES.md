@@ -22,7 +22,9 @@ What we tried, what we found, what we decided and why. Newest entries at the bot
 - `(game_id, move_number, side_to_move)` is a unique key; there are no exact duplicate rows.
 - **Concepts:** 62,812 rows (64.1%) are `[]`; 1,993 strings fail to parse; exactly the
   12 announced concept names appear. **Finding:** the 1,993 malformed strings are not
-  corrupted. They are numpy-array reprs (dicts separated by a newline, no comma), and a
+  corrupted, and they are **exactly the rows with 2-5 concepts** (no parseable row has more
+  than 1 concept). The export wrote every multi-element list as a numpy repr. So keeping them
+  empty removes all multi-concept labels, not random noise. They are numpy-array reprs (dicts separated by a newline, no comma), and a
   one-line regex repairs all 1,993 of them. As asked, we keep them as empty + a
   `concepts_malformed` flag by default (`concepts.repair_malformed: false`), so 66.1% of
   rows have no concepts. Turning repair on is a config switch (open decision).
@@ -47,6 +49,14 @@ What we tried, what we found, what we decided and why. Newest entries at the bot
     3.03), so they are in an explicit `PROTECTED_WORDS` list.
   - Known remaining errors: real-word typos can still be split ("discorages" -> "disco
     rages"); words glued to notation ("expectedNxg6", "ando-o") are left as they are.
+  - **Bug found in the notebook:** the fixer mangled non-English comments ("brancas" ->
+    "bran cas", "jogado" -> "jog a do": the pieces happen to be English words). Fix:
+    `looks_english` votes per word (English vs es/pt/fr/de/it/nl word frequency, margin of
+    1 zipf point, chess words do not vote since "mate"/"rook" exist in other languages).
+    First version used letter runs and no margin: 2.2% "non-English", including "Rook",
+    "Mate in 1" and notation-heavy lines. Final: 554 comments (0.57%), nearly all truly
+    Spanish/Portuguese/Italian/French/Dutch/Swedish/... The fixer is skipped for them.
+    Not a flag (would change the clean subset; open decision).
   - Effect: 56.9% of comments change beyond whitespace. Thresholds are in config.yaml.
 
 ### Quality flags (flag, never delete)
@@ -57,7 +67,8 @@ What we tried, what we found, what we decided and why. Newest entries at the bot
   "transpos" after reading samples ("Invading the heart of Black's position" was flagged).
   Result 13.2%, close to the ~13% estimate.
 - `chatty`: regex for meta/social talk (thanks, please, R&C, enjoy, lol, emoticons, clock
-  times, "annotation", site name). "thanks to" excluded (means "because of"). Result 3.9%,
+  times, "annotation", site name). "thanks to" excluded (means "because of"), and "enjoys"
+  ("Black enjoys a space advantage", found in the notebook samples). Result 3.7%,
   much lower than the ~20% estimate. A broader definition (any first-person "I/my/me")
   would flag 39.5%, which is most of the human-style commentary. **Open decision.**
 - `duplicate`: same comment text (case-insensitive) as another row; one canonical copy
@@ -77,8 +88,8 @@ What we tried, what we found, what we decided and why. Newest entries at the bot
   the full data after shuffling 97,995 rows); the cut gives exact game counts.
 - **All rows are split, flagged or not**, and the clean subset is a filter (`is_clean`)
   inside each split, so raw and clean training runs share the same val/test games.
-- Result (seed 42): train 68,605 rows / 8,786 games (45,046 clean); val 9,844 / 1,255
-  (6,434 clean); test 19,546 / 2,511 (12,689 clean). 0 games in more than one split.
+- Result (seed 42): train 68,605 rows / 8,786 games (45,060 clean); val 9,844 / 1,255
+  (6,436 clean); test 19,546 / 2,511 (12,694 clean); 64,190 clean rows in total (65.5%). 0 games in more than one split.
 - Output: `data/processed/{train,val,test}.parquet`, all columns, `comment` (cleaned) next
   to `comment_raw`. `load_split(name, clean=True)` loads a split. Note: the `concepts`
   list column comes back from parquet as a numpy array.
