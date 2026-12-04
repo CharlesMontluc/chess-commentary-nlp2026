@@ -2,8 +2,18 @@
 
 import chess
 import pandas as pd
+import pytest
 
-from src.preprocessing import add_move_columns, parse_concepts, replay_move
+from src.preprocessing import (
+    add_move_columns,
+    fix_glued_words,
+    flag_duplicates,
+    has_chess_vocab,
+    is_chatty,
+    normalise_whitespace,
+    parse_concepts,
+    replay_move,
+)
 
 START = chess.STARTING_FEN
 AFTER_E4 = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"
@@ -57,3 +67,72 @@ def test_parse_concepts_malformed_becomes_empty_with_flag() -> None:
 
 def test_parse_concepts_repair_keeps_flag() -> None:
     assert parse_concepts(NUMPY_STYLE, repair=True) == (["pin", "fork"], True)
+
+
+# ---------------------------------------------------------------- cleaning
+
+
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        ("mate inabout three moves", "mate in about three moves"),
+        ("wait amoment for thethreat", "wait a moment for the threat"),
+        ("ofthe inthe", "of the in the"),  # frequent web typos are in wordfreq, still fixed
+        ("WhenBlack plays", "When Black plays"),  # capital letters are kept
+        ("(thebishop!)", "(the bishop!)"),  # surrounding punctuation is kept
+        ("pawnson thekingside", "pawns on the kingside"),
+    ],
+)
+def test_fix_glued_words_splits_glued_words(raw: str, expected: str) -> None:
+    assert fix_glued_words(raw) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Nxf7 O-O 0-0-0 O-O-O e4 exd5+ e8=Q Qxf7# Nf3!? 12...Bb4",  # chess notation
+        "forking counterplay kingside zwischenzug fianchettoed",  # chess words
+        "Najdorf Anand Morozevich Gameknot",  # names: never split into "An and"
+        "thereby annotator onto",  # real words found to be split wrongly before
+        "affraid abscence",  # typos: split pieces would not be real words
+        "GM NN USA",  # all-caps acronyms
+    ],
+)
+def test_fix_glued_words_leaves_correct_text_untouched(text: str) -> None:
+    assert fix_glued_words(text) == text
+
+
+def test_normalise_whitespace() -> None:
+    assert normalise_whitespace("  a\n\tb   c ") == "a b c"
+    assert normalise_whitespace("Black\u2019s move") == "Black's move"
+
+
+def test_has_chess_vocab() -> None:
+    assert has_chess_vocab("Blunder: drops the knight after Qxf7")
+    assert has_chess_vocab("He castles O-O")
+    assert has_chess_vocab("e4 is best")
+    assert not has_chess_vocab("Thanks for reading!")
+    assert not has_chess_vocab("I had pineapple for lunch")  # "pin" must not match "pineapple"
+
+
+def test_is_chatty() -> None:
+    assert is_chatty("Thanks for reading. Please R&C!")
+    assert is_chatty("Time: 32m")
+    assert not is_chatty("The pawn is weak thanks to the pin on c6")
+    assert not is_chatty("Black takes the knight on f6")
+
+
+def test_flag_duplicates_keeps_one_and_ignores_row_order() -> None:
+    df = pd.DataFrame(
+        {
+            "game_id": ["g2", "g1", "g1", "g3"],
+            "move_number": [1, 5, 2, 1],
+            "mover": ["white"] * 4,
+            "comment": ["I take back.", "i take back.", "I take back.", "Something else"],
+        }
+    )
+    flags = flag_duplicates(df)
+    # Canonical occurrence = first in (game_id, move_number) order: g1, move 2 (row 2).
+    assert flags.tolist() == [True, True, False, False]
+    shuffled = df.sample(frac=1, random_state=0)
+    assert flag_duplicates(shuffled).sort_index().tolist() == flags.tolist()

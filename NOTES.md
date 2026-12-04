@@ -27,3 +27,41 @@ What we tried, what we found, what we decided and why. Newest entries at the bot
   `concepts_malformed` flag by default (`concepts.repair_malformed: false`), so 66.1% of
   rows have no concepts. Turning repair on is a config switch (open decision).
 - We keep only the concept **names** (the LLM "reasoning" text is dropped).
+
+### Comment cleaning
+- **Whitespace:** collapse spaces/tabs/newlines, map curly quotes to straight ones.
+- **Glued words** (scraping bug, e.g. "thethreat", "shouldhave", "WhenBlack").
+  - *Tried 1:* wordninja on every token with wordfreq zipf < 3. **Bad:** "forking" ->
+    "for king" (721 occurrences!), "counterplay" -> "counter play", "affraid" -> "a ff raid",
+    "Gameknot" -> "game knot", and lower-casing ("WhenBlack" -> "when black").
+  - *Final rule:* only purely alphabetic tokens (so notation like "Nxf7", "O-O", "e4" is
+    never a candidate), length >= 4, not ALL-CAPS. Split if wordfreq does not know the token
+    (zipf < 1), and every piece is frequent (zipf >= 3) or a chess word, and pieces of 1-2
+    letters are common function words ("a", "of", ...). Exception: tokens wordfreq *does*
+    know but that split entirely into function words are web typos ("ofthe" has zipf 3.33,
+    "inthe" 2.58) and are split. Real chess words ("forking") are protected. Capitalisation
+    is kept by cutting the original token.
+  - Reviewed all 672 "known word" splits by frequency: most are right ("thisis" 338x,
+    "onthe" 321x), but some are real words: "thereby", "Anand", "annotator" (-> "an not at
+    or"!), "whoa", "forgo"... Frequency cannot separate them ("Anand" zipf 3.10 vs "andI"
+    3.03), so they are in an explicit `PROTECTED_WORDS` list.
+  - Known remaining errors: real-word typos can still be split ("discorages" -> "disco
+    rages"); words glued to notation ("expectedNxg6", "ando-o") are left as they are.
+  - Effect: 56.9% of comments change beyond whitespace. Thresholds are in config.yaml.
+
+### Quality flags (flag, never delete)
+- `too_short` < 3 words, `too_long` > 40 words (counted after cleaning).
+- `no_chess_vocab`: no chess word (stems like "pawn", "castl", "pinn", plus short exact
+  words like "pin", "mate") and no notation (squares, SAN, castling). "move", "white" and
+  "black" are deliberately *not* chess vocabulary. Added "position", "advantage" and
+  "transpos" after reading samples ("Invading the heart of Black's position" was flagged).
+  Result 13.2%, close to the ~13% estimate.
+- `chatty`: regex for meta/social talk (thanks, please, R&C, enjoy, lol, emoticons, clock
+  times, "annotation", site name). "thanks to" excluded (means "because of"). Result 3.9%,
+  much lower than the ~20% estimate. A broader definition (any first-person "I/my/me")
+  would flag 39.5%, which is most of the human-style commentary. **Open decision.**
+- `duplicate`: same comment text (case-insensitive) as another row; one canonical copy
+  (first in game_id, move_number, mover order) is kept unflagged, so the result does not
+  depend on row order. Mostly short generic phrases ("I take back." 38x).
+- Also noticed, not flagged: ~0.6% of comments contain engine output ("Alternative
+  variation: ... $16"), and some comments are not in English (Spanish, Portuguese).
