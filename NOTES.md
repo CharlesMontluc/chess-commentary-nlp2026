@@ -122,3 +122,8 @@ What we tried, what we found, what we decided and why. Newest entries at the bot
    raw-trained and the clean-trained model, so the ablation compares training data only.
    For the retrieval baseline, 7.9% of rows share (position, move) with another row (mostly
    openings): report opening/non-opening separately or exclude exact-position matches.
+
+## Decisions taken after phase 1 review
+1. **Concepts:** repair the 1,993 multi-concept rows (`concepts.repair_malformed: true`), keep
+   the `concepts_malformed` flag for traceability. Concepts will be a model input, with an
+   ablation with vs without concept conditioning.

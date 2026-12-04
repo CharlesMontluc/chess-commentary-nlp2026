@@ -24,4 +24,4 @@ cleaning:
     piece_zipf: 3.0       # every piece of an accepted split must be at least this frequent
 
 concepts:
-  repair_malformed: false # see NOTES.md: malformed strings are numpy-style reprs
+  repair_malformed: true  # malformed strings are the 2-5 concept rows written as numpy reprs (NOTES.md)
