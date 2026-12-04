@@ -94,7 +94,7 @@ What we tried, what we found, what we decided and why. Newest entries at the bot
   to `comment_raw`. `load_split(name, clean=True)` loads a split. Note: the `concepts`
   list column comes back from parquet as a numpy array.
 
-### Final numbers (seed 42)
+### Phase-1 numbers (seed 42, before the decisions below)
 | flag | rate |
 |---|---|
 | too_short | 6.7% |
@@ -155,3 +155,27 @@ What we tried, what we found, what we decided and why. Newest entries at the bot
      you enjoyed", chatty 3.8% -> 2.8%) and sometimes the only chess words (no_chess_vocab
      13.2% -> 13.9%).
    - A `truncated` column marks rows whose text was actually shortened (11,756).
+   - Known limit: sentences glued without a space ("or not.The only defense") are not split,
+     so some kept texts are longer than 2 real sentences.
+4. **Evaluation protocol for phase 2** (agreed): evaluate both the raw-trained and the
+   clean-trained models on the clean test split; report every model separately on opening
+   and non-opening positions; bootstrap 95% confidence intervals for every metric, with a
+   fixed seed. Open: which clean test (the drop-mode clean test, 12,561 rows, is a strict
+   subset of the truncate-mode one, 15,405 rows, and has only untouched references), and how
+   "opening" is defined.
+
+### Numbers after these decisions (seed 42)
+| flag | truncate (default) | drop |
+|---|---:|---:|
+| too_short | 6.7% | 6.7% |
+| too_long | 0.5% | 16.6% |
+| no_chess_vocab | 13.9% | 13.1% |
+| chatty | 2.8% | 3.8% |
+| non_english | 0.6% | 0.6% |
+| engine_output | 0.7% | 0.8% |
+| duplicate | 4.1% | 4.1% |
+| illegal_move | 0.0% | 0.0% |
+| **clean rows** | **77,465 (79.0%)** | **63,567 (64.9%)** |
+
+Clean rows per split, truncate / drop: train 54,191 / 44,630; val 7,869 / 6,376;
+test 15,405 / 12,561. Concepts: 64.1% of rows empty, 1,993 rows with 2-5 concepts (repaired).

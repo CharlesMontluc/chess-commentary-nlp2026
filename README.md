@@ -22,7 +22,7 @@ Repository layout:
 ```
 configs/config.yaml        all settings (paths, seed, split ratios, cleaning thresholds)
 data/raw/                  original CSVs (not in git, see below)
-data/processed/            train/val/test parquet files (not in git, built by the pipeline)
+data/processed/<mode>/     train/val/test parquet files per long-comment mode (not in git)
 data/scripts/              download_data.py
 src/preprocessing.py       data pipeline (load, validate, clean, flag, split)
 notebooks/exploration.ipynb  dataset statistics before/after cleaning
@@ -41,11 +41,12 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-Then download the data, build the processed dataset (about 15 seconds) and run the tests:
+Then download the data, build the processed dataset (about 15 seconds per mode) and run the tests:
 
 ```bash
-python data/scripts/download_data.py   # -> data/raw/chess_{train,test}.csv
-python -m src.preprocessing            # -> data/processed/{train,val,test}.parquet
+python data/scripts/download_data.py              # -> data/raw/chess_{train,test}.csv
+python -m src.preprocessing                       # -> data/processed/truncate/{train,val,test}.parquet
+python -m src.preprocessing --long-comments drop  # -> data/processed/drop/... (ablation)
 pytest
 ```
 
@@ -64,33 +65,37 @@ Things to know about the raw data (all checked in code, details in NOTES.md):
   adds a `mover` column (the side that played the move).
 - The official train/test split leaks: 9,302 games appear in both. We merge the two files
   and re-split **by game**.
-- `concepts` is empty on 66% of rows. The 1,993 rows with 2+ concepts were exported in a
-  broken format; by default they are kept empty with a `concepts_malformed` flag.
+- `concepts` is empty on 64% of rows. The 1,993 rows with 2+ concepts were exported in a
+  broken format (numpy reprs); they are repaired and keep a `concepts_malformed` flag.
 
 **Processing** (`src/preprocessing.py`, settings in `configs/config.yaml`):
 
 - **Cleaning:** whitespace normalisation and conservative fixing of words glued together by a
   scraping bug ("thethreat" -> "the threat"). Chess notation, chess terms, names and
   non-English comments are left untouched. The raw text is kept in `comment_raw`.
+- **Long comments** (> 40 words), set by `cleaning.long_comments` (compared as an ablation):
+  `truncate` (default) keeps their first 2 sentences; `drop` flags them `too_long`.
 - **Quality flags** (rows are flagged, never deleted): `too_short` (< 3 words), `too_long`
-  (> 40 words), `no_chess_vocab`, `chatty` (e.g. "Thanks for reading, please R&C!"),
-  `duplicate`, `illegal_move`. `is_clean` = no flag set.
+  (> 40 words in drop mode, > 80 words after truncation in truncate mode), `no_chess_vocab`,
+  `chatty` (e.g. "Thanks for reading, please R&C!"), `non_english`, `engine_output` (pasted
+  engine analysis), `duplicate`, `illegal_move`. `is_clean` = no flag set.
 - **Split:** 70/10/20 of games into train/val/test, deterministic with the seed and
   independent of the input row order.
 
-| split | games | rows | clean rows |
-|---|---:|---:|---:|
-| train | 8,786 | 68,605 | 45,060 |
-| val | 1,255 | 9,844 | 6,436 |
-| test | 2,511 | 19,546 | 12,694 |
-| **total** | **12,552** | **97,995** | **64,190** |
+| split | games | rows | clean rows (truncate) | clean rows (drop) |
+|---|---:|---:|---:|---:|
+| train | 8,786 | 68,605 | 54,191 | 44,630 |
+| val | 1,255 | 9,844 | 7,869 | 6,376 |
+| test | 2,511 | 19,546 | 15,405 | 12,561 |
+| **total** | **12,552** | **97,995** | **77,465** | **63,567** |
 
 Load a split in Python:
 
 ```python
 from src.preprocessing import load_split
-train = load_split("train")               # clean rows only
-train_all = load_split("train", clean=False)  # all rows, with flags
+train = load_split("train")                        # clean rows, mode from the config
+train_all = load_split("train", clean=False)       # all rows, with flags
+train_drop = load_split("train", mode="drop")      # clean rows of the other mode
 ```
 
 Data files are never committed to git: use the download script to reproduce them.
