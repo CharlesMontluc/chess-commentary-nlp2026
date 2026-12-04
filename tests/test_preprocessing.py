@@ -6,6 +6,7 @@ import pytest
 
 from src.preprocessing import (
     add_move_columns,
+    assign_splits,
     fix_glued_words,
     flag_duplicates,
     has_chess_vocab,
@@ -136,3 +137,42 @@ def test_flag_duplicates_keeps_one_and_ignores_row_order() -> None:
     assert flags.tolist() == [True, True, False, False]
     shuffled = df.sample(frac=1, random_state=0)
     assert flag_duplicates(shuffled).sort_index().tolist() == flags.tolist()
+
+
+# ---------------------------------------------------------------- split
+
+RATIOS = {"train": 0.7, "val": 0.1, "test": 0.2}
+
+
+def _toy_rows(n_games: int = 200) -> pd.DataFrame:
+    """Several rows per game, like the real data (1 to 5 comments per game)."""
+    rows = [(f"game_{g}", m) for g in range(n_games) for m in range(1 + g % 5)]
+    return pd.DataFrame(rows, columns=["game_id", "move_number"])
+
+
+def test_split_has_zero_game_overlap_and_expected_sizes() -> None:
+    df = _toy_rows()
+    df["split"] = assign_splits(df["game_id"], RATIOS, seed=42)
+    games = {name: set(df.loc[df["split"] == name, "game_id"]) for name in RATIOS}
+    assert not games["train"] & games["val"]
+    assert not games["train"] & games["test"]
+    assert not games["val"] & games["test"]
+    assert {name: len(g) for name, g in games.items()} == {"train": 140, "val": 20, "test": 40}
+
+
+def test_split_is_identical_after_shuffling_rows() -> None:
+    df = _toy_rows()
+    expected = assign_splits(df["game_id"], RATIOS, seed=42)
+    shuffled = df.sample(frac=1, random_state=123)
+    result = assign_splits(shuffled["game_id"], RATIOS, seed=42)
+    pd.testing.assert_series_equal(result.sort_index(), expected)
+
+
+def test_split_depends_on_seed() -> None:
+    df = _toy_rows()
+    assert not assign_splits(df["game_id"], RATIOS, 1).equals(assign_splits(df["game_id"], RATIOS, 2))
+
+
+def test_split_rejects_bad_ratios() -> None:
+    with pytest.raises(ValueError):
+        assign_splits(_toy_rows()["game_id"], {"train": 0.7, "val": 0.2, "test": 0.2}, seed=0)

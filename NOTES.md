@@ -65,3 +65,20 @@ What we tried, what we found, what we decided and why. Newest entries at the bot
   depend on row order. Mostly short generic phrases ("I take back." 38x).
 - Also noticed, not flagged: ~0.6% of comments contain engine output ("Alternative
   variation: ... $16"), and some comments are not in English (Spanish, Portuguese).
+- **move_number** (found while checking outputs): it is the full-move counter of `fen`,
+  the position *after* the move (100% of rows), same convention as `side_to_move`. So for
+  black moves it is one higher than in standard notation (1...d5 is stored as 2). Not
+  changed; to print "12...Nf6" use the counter of `previous_fen`.
+
+### Split
+- Merge both official files, then split **by game_id** 70/10/20 (train/val/test) on
+  12,552 games. Method: sort unique game ids, shuffle with `numpy.random.default_rng(seed)`,
+  cut by ratio. Sorting first makes it independent of row order (tested on toy data and on
+  the full data after shuffling 97,995 rows); the cut gives exact game counts.
+- **All rows are split, flagged or not**, and the clean subset is a filter (`is_clean`)
+  inside each split, so raw and clean training runs share the same val/test games.
+- Result (seed 42): train 68,605 rows / 8,786 games (45,046 clean); val 9,844 / 1,255
+  (6,434 clean); test 19,546 / 2,511 (12,689 clean). 0 games in more than one split.
+- Output: `data/processed/{train,val,test}.parquet`, all columns, `comment` (cleaned) next
+  to `comment_raw`. `load_split(name, clean=True)` loads a split. Note: the `concepts`
+  list column comes back from parquet as a numpy array.

@@ -6,19 +6,25 @@ Steps (each one is a small function so it can be unit-tested):
   3. parse_concepts      turn the concepts string into a list of names, flag malformed ones
   4. clean_comment       normalise whitespace, split glued words ("thethreat" -> "the threat")
   5. add_comment_columns quality flags (too_short, too_long, no_chess_vocab, chatty, duplicate)
+  6. assign_splits       70/10/20 split by game_id (deterministic, independent of row order)
+  7. build_dataset       all of the above -> data/processed/{train,val,test}.parquet
 
 Run the whole pipeline with:  python -m src.preprocessing
 """
 
+import argparse
 import ast
 import re
 from functools import lru_cache
 from pathlib import Path
 
 import chess
+import numpy as np
 import pandas as pd
 import wordninja
 from wordfreq import zipf_frequency
+
+from src.utils import DEFAULT_CONFIG, REPO_ROOT, load_config
 
 # ---------------------------------------------------------------------------
 # 1. Loading
@@ -345,3 +351,97 @@ def flag_duplicates(df: pd.DataFrame) -> pd.Series:
     key = df["comment"].str.lower()
     order = df.sort_values(["game_id", "move_number", "mover"]).index
     return key.loc[order].duplicated(keep="first").reindex(df.index)
+
+
+# ---------------------------------------------------------------------------
+# 6. Train / val / test split by game
+# ---------------------------------------------------------------------------
+
+SPLITS = ("train", "val", "test")
+
+
+def assign_splits(game_ids: pd.Series, ratios: dict[str, float], seed: int) -> pd.Series:
+    """Assign every row to train/val/test so that each game is in exactly one split.
+
+    The unique game ids are sorted, then shuffled with a seeded generator, then cut
+    by the ratios. Sorting first makes the result independent of the row order of
+    the input; the seed makes it reproducible.
+
+    Args:
+        game_ids: One game id per row.
+        ratios: Fraction of games per split, e.g. {"train": 0.7, "val": 0.1, "test": 0.2}.
+        seed: Random seed.
+
+    Returns:
+        A Series (same index as `game_ids`) with values "train", "val" or "test".
+    """
+    if abs(sum(ratios[s] for s in SPLITS) - 1.0) > 1e-9:
+        raise ValueError(f"split ratios must sum to 1, got {ratios}")
+    games = np.array(sorted(game_ids.unique()))
+    np.random.default_rng(seed).shuffle(games)
+
+    n_train = round(ratios["train"] * len(games))
+    n_val = round(ratios["val"] * len(games))
+    split_of_game = {}
+    for i, game in enumerate(games):
+        split_of_game[game] = "train" if i < n_train else "val" if i < n_train + n_val else "test"
+    return game_ids.map(split_of_game)
+
+
+# ---------------------------------------------------------------------------
+# 7. Full pipeline
+# ---------------------------------------------------------------------------
+
+OUTPUT_COLUMNS = [
+    "split", "game_id", "move_number", "mover", "side_to_move", "previous_fen", "move_san",
+    "move_uci", "fen", "comment", "comment_raw", "n_words", "concepts", "concepts_malformed",
+    *FLAG_COLUMNS, "is_clean", "source_file",
+]
+
+
+def build_dataset(config: dict) -> pd.DataFrame:
+    """Run every preprocessing step and return one DataFrame with all rows.
+
+    `is_clean` is True when no quality flag is set (concepts_malformed is not a
+    quality flag: concepts are only an optional signal).
+    """
+    paths = config["paths"]
+    df = load_raw(REPO_ROOT / paths["raw_dir"], paths["raw_files"])
+    df = add_move_columns(df)
+    df = add_concept_columns(df, repair=config["concepts"]["repair_malformed"])
+    df = add_comment_columns(df, config["cleaning"])
+    df["is_clean"] = ~df[FLAG_COLUMNS].any(axis=1)
+    df["split"] = assign_splits(df["game_id"], config["split"], config["seed"])
+    df = df.sort_values(["game_id", "move_number", "mover"], ignore_index=True)
+    return df[OUTPUT_COLUMNS]
+
+
+def write_splits(df: pd.DataFrame, out_dir: Path) -> None:
+    """Write one parquet file per split (all rows; filter on `is_clean` for the clean subset)."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for name in SPLITS:
+        part = df[df["split"] == name]
+        part.to_parquet(out_dir / f"{name}.parquet", index=False)
+        print(f"{name:5s}: {len(part):6,} rows ({part['is_clean'].sum():6,} clean), "
+              f"{part['game_id'].nunique():5,} games")
+
+
+def load_split(name: str, clean: bool = True, processed_dir: str | Path | None = None) -> pd.DataFrame:
+    """Load a processed split; by default only the clean rows."""
+    processed_dir = Path(processed_dir) if processed_dir else REPO_ROOT / "data" / "processed"
+    df = pd.read_parquet(processed_dir / f"{name}.parquet")
+    return df[df["is_clean"]].reset_index(drop=True) if clean else df
+
+
+def main() -> None:
+    """Command-line entry point: build the dataset and write data/processed/*.parquet."""
+    parser = argparse.ArgumentParser(description="Build the processed dataset.")
+    parser.add_argument("--config", default=DEFAULT_CONFIG, type=Path)
+    args = parser.parse_args()
+    config = load_config(args.config)
+    df = build_dataset(config)
+    write_splits(df, REPO_ROOT / config["paths"]["processed_dir"])
+
+
+if __name__ == "__main__":
+    main()
