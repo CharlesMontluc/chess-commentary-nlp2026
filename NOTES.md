@@ -436,3 +436,15 @@ test 15,405 / 12,561. Concepts: 64.1% of rows empty, 1,993 rows with 2-5 concept
   the engine fields ("blunder, loss 497 cp, eval -150 -> -647 for the mover, best Qxf7, reply
   Qg6", 60% of its 4-grams). Borderline example just under the threshold: "The white queen is the
   best, but the eval -644 -> -604 for the mover, best Qh3, reply Qxh6." (47%).
+
+### Labelling tool (`tools/label_app.py`, `src/label_sheet.py`)
+- Asked for because labelling took about 6 min per claim (copying every position to Lichess).
+  `streamlit run tools/label_app.py`: one claim at a time, boards before/after (python-chess SVG,
+  move arrow, mover's side), the move as "29... Nc2", the comment with the claim marked, the
+  checker's verdict, the engine data of the row (class, cp loss, evals, best move, engine line in
+  SAN, material along the line, forks, pins) and Lichess links for both positions.
+- Labels: correct / incorrect / unsure (is the claim true in the position?). Every click saves
+  to the sheet at once (temporary file swapped in). The sheet is read and written with the csv
+  module as plain strings, so nothing but the two label columns can change: a load/save round
+  trip of the real sheet is byte-identical (test), and a scripted session (Streamlit AppTest on a
+  copy) changed exactly the cells it labelled. All 105 claims render.
