@@ -487,3 +487,33 @@ test 15,405 / 12,561. Concepts: 64.1% of rows empty, 1,993 rows with 2-5 concept
 - **Merge note:** the distinct-n change (task-1 review) also changes the end-of-run validation
   scores (distinct-n on 300 of the 500 sample rows instead of 500). Merge `phase3-prep` into main
   only after the Flan-T5 sweep is finished, so all sweep runs are scored the same way.
+
+### After the task-2 review
+- **Qwen: 3 epochs**, as Flan-T5. **Limitation for the report:** Qwen is trained with a single
+  learning rate (2e-4, the standard value for LoRA), while Flan-T5-base had a 3-value sweep
+  (3e-5, 1e-4, 3e-4) with the best run picked by validation loss. Qwen's result is therefore one
+  untuned point and may understate what it can do.
+- **Fourth hand label `not_a_claim`** (button "not a claim"): the checker extracted something
+  that states nothing checkable, e.g. a "?" used as a question. Existing labels are untouched
+  (the label column only gains a value); the round-trip test still passes. This keeps two kinds
+  of checker error apart.
+- **`python -m src.annotations accuracy`** (writes `results/checker_accuracy.md`), per kind plus
+  core and all: labelled, unsure, not a claim, **extraction error %** = not_a_claim / decided
+  labels (all but unsure), real claims (correct + incorrect), and **checker accuracy %** =
+  agreement with the checker's verdict on real claims only, also split into "right when it says
+  correct" and "right when it says incorrect". The sample was drawn with about half "correct"
+  and half "incorrect" verdicts per kind, so the overall agreement describes this sample, not
+  the population of claims; the two split rates are the ones to quote.
+- **Rescore command:** `python -m src.sweep --output-dir <runs> --rescore` recomputes every
+  finished run's val_metrics.json from its saved val_sample.csv with the current metrics (no
+  model needed): the sample rows are joined to the drop-mode clean validation rows by
+  (game_id, move_number, mover), the saved references must equal the validation comments, and
+  the copy rate uses the full input text as on the test set. The first original file is kept
+  as val_metrics.orig.json; the new file is marked `"rescored": true`. The sweep table gained a
+  copy-rate column. **To do after merging `phase3-prep` into main (once the Flan-T5 sweep is
+  finished):** run it once on the Drive runs folder, so the sweep runs (scored with the old
+  distinct-n and no copy rate) and the Qwen run are scored the same way. Checked on a fake run
+  built from 200 real validation rows with the human comments as predictions: model and human
+  rows identical, chrF/BLEU/ROUGE-L 100.
+- **Push of `phase3-prep`:** the push hangs in `git credential-osxkeychain` (the macOS keychain
+  waits for an approval that a background command cannot give); to be pushed from a terminal.
