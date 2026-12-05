@@ -99,3 +99,38 @@ def test_sweep_table_lists_finished_and_running_runs(tmp_path):
     assert "| t5_lr0.0001 | 0.0001 | 2.5000 | 1,000 | 20.0 | - | - | 50.0 |" in table
     assert "| t5_lr0.0003 | 0.0003 | 2.5000 | 1,000 | running (step 1,000) |" in table
     assert "| human comments |  |  |  | - | - | - | 65.0 |" in table
+
+
+def test_rescore_recomputes_val_metrics_from_the_saved_sample(tmp_path):
+    import json
+
+    import pandas as pd
+
+    from src.sweep import rescore_runs
+    from src.utils import load_config
+
+    keys = {"game_id": ["g1", "g2"], "move_number": [3, 3], "mover": ["white", "white"]}
+    base = {**ROW, "is_best": True, "mate_before": float("nan"), "material_before": 0, "material_after_move": 0,
+            "material_after_line": 0, "pv_after": np.array(["b8c6"]), "pins_before": 0, "pins_after": 0}
+    val_rows = pd.DataFrame([{**base, "comment": "Develops the knight."}, {**base, "comment": "A blunder."}]).assign(**keys)
+    run, unfinished = tmp_path / "t5_lr0.0001", tmp_path / "t5_lr0.0003"
+    run.mkdir(), unfinished.mkdir()
+    sample = pd.DataFrame(keys).assign(source="x", reference=val_rows["comment"],
+                                       prediction=["Nf3 is a blunder.", "move: 2. Nf3 (white knight) | engine: best"])
+    sample.to_csv(run / "val_sample.csv", index=False)
+    sample.to_csv(unfinished / "val_sample.csv", index=False)
+    (run / "done.json").write_text("{}")
+    (run / "val_metrics.json").write_text(json.dumps({"generation": {"num_beams": 1}, "model": {"chrf": 1.0}}))
+
+    assert rescore_runs(tmp_path, load_config(), val_rows=val_rows) == ["t5_lr0.0001"]
+    new = json.loads((run / "val_metrics.json").read_text())
+    assert json.loads((run / "val_metrics.orig.json").read_text())["model"] == {"chrf": 1.0}  # original kept
+    assert new["rescored"] and new["n_rows"] == 2 and new["generation"] == {"num_beams": 1}
+    assert new["model"]["copy_rate"] == 0.5          # the second prediction copies the input text
+    # model: "blunder" false (the engine's best move), "Nf3" right twice; human: "A blunder." false
+    assert new["model"]["claim_precision"] == 2 / 3 and new["human"]["claim_precision"] == 0.0
+    assert new["human"]["copy_rate"] == 0.0 and "chrf" not in new["human"]
+    rescore_runs(tmp_path, load_config(), val_rows=val_rows)  # a second rescore keeps the first backup
+    assert json.loads((run / "val_metrics.orig.json").read_text())["model"] == {"chrf": 1.0}
+    with pytest.raises(ValueError):
+        rescore_runs(tmp_path, load_config(), val_rows=val_rows.iloc[:1])  # a sample row missing from val
