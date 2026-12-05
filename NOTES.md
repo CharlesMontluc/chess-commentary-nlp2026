@@ -345,7 +345,7 @@ test 15,405 / 12,561. Concepts: 64.1% of rows empty, 1,993 rows with 2-5 concept
   in the sources.
 - **Training data:** clean train rows of the config mode (truncate, 54,191 rows); the raw and
   drop variants are config switches. **Validation:** always the drop-mode clean val split
-  (7,869 rows), whatever the training data, so the validation loss is comparable across runs
+  (6,376 rows; first written here as 7,869, the truncate-mode count), whatever the training data, so the validation loss is comparable across runs
   and matches the test set. The checkpoint with the lowest validation loss is kept (`best/`).
 - **Loop:** plain PyTorch (AdamW, weight decay 0.01, linear warm-up over 3% of the steps then
   linear decay, gradient clipping at 1.0, batch 16, 3 epochs = 10,158 steps). Not the Hugging
@@ -517,3 +517,21 @@ test 15,405 / 12,561. Concepts: 64.1% of rows empty, 1,993 rows with 2-5 concept
   rows identical, chrF/BLEU/ROUGE-L 100.
 - **Push of `phase3-prep`:** the push hangs in `git credential-osxkeychain` (the macOS keychain
   waits for an approval that a background command cannot give); to be pushed from a terminal.
+
+### Check: Flan-T5 tied-weights warning when best/ is reloaded
+- Colab prints "[transformers] The tied weights mapping and config for this model specifies to
+  tie shared.weight to lm_head.weight, but both are present in the checkpoints with different
+  values, so we will NOT tie them". Cause: Flan-T5's hub config.json has
+  `tie_word_embeddings: false`, but transformers 5.26 loads it as `true` and writes `true` into
+  every saved config.json. The same warning already appears when the original
+  google/flan-t5-small is loaded from the hub, before any training.
+- What the loader does (checked with flan-t5-small, 6 steps on CPU, transformers 5.26.0, the
+  version Colab installs from requirements.txt): the hub model is loaded untied (lm_head and
+  shared are different tensors), so training updates them separately. The saved best/ holds
+  both. After reloading best/, **lm_head equals the saved lm_head, not shared.weight**, the two
+  stay separate tensors, every saved tensor is bit-identical, and **the validation loss of the
+  reloaded model equals the logged one exactly** (4.473208282010775 both).
+- So nothing is tied and **no fix was made**; the sweep's val_sample.csv generations (run 1
+  included) come from the trained weights. The warning is harmless. It could be silenced by
+  loading with `tie_word_embeddings=False`, but that would be a change on the sweep's code path
+  for no change in results, so it is left as is.
