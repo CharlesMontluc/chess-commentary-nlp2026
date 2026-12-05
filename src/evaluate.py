@@ -130,6 +130,14 @@ def labelling_sample(claims_by_system: dict[str, list], texts_by_system: dict[st
             if len(candidates):
                 picked.append(candidates.iloc[rng.choice(len(candidates), min(n, len(candidates)), replace=False)])
     sample = pd.concat(picked, ignore_index=True)
+    return add_claim_context(sample, test, texts_by_system)
+
+
+def add_claim_context(sample: pd.DataFrame, test: pd.DataFrame, texts_by_system: dict[str, list[str]]) -> pd.DataFrame:
+    """Add what a labeller needs to the sampled claims (one per row, with columns system, row,
+    kind, label, claim_text, checker_says_correct): the move, the comment, the engine's view
+    and a Lichess link, plus empty your_label / notes columns."""
+    sample = sample.copy()
     rows = test.iloc[sample["row"]].reset_index(drop=True)
     for column in ("game_id", "move_number", "mover", "move_san"):  # keys to find the row again
         sample[column] = rows[column].to_numpy()
@@ -265,10 +273,13 @@ def main() -> None:
 
     texts = {HUMAN: test["comment"].tolist(), **predictions}
     sample = labelling_sample(claims_by_system, texts, test, config["evaluation"]["labels_per_kind"], config["seed"])
-    annotations = REPO_ROOT / "data" / "annotations"
-    annotations.mkdir(exist_ok=True)
-    sample.to_csv(annotations / "factuality_sample.csv", index=False)
-    print(f"wrote {out / 'baselines.md'} and {len(sample)} claims to label in {annotations}")
+    sample_path = REPO_ROOT / config["annotations"]["sample"]
+    if sample_path.exists():  # never overwrite a sheet that may already hold hand labels
+        print(f"wrote {out / 'baselines.md'}; kept the existing labelling sheet {sample_path}")
+    else:
+        sample_path.parent.mkdir(parents=True, exist_ok=True)
+        sample.to_csv(sample_path, index=False)
+        print(f"wrote {out / 'baselines.md'} and {len(sample)} claims to label in {sample_path}")
 
 
 if __name__ == "__main__":

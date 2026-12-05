@@ -52,3 +52,7 @@ evaluation:               # src/evaluate.py
   bertscore_model: roberta-large
   results_dir: results
   labels_per_kind: 15     # claims per claim kind in the hand-labelling sample
+
+annotations:              # hand labels of the factuality checker (src/annotations.py)
+  sample: data/annotations/factuality_sample.csv   # full sheet with comments: git-ignored
+  labels: data/annotations/factuality_labels.csv   # ids + labels only: committed

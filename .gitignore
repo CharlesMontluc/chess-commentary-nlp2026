@@ -236,3 +236,4 @@ models/*
 
 # Model outputs contain dataset text: never committed (metrics in results/*.md|json are)
 results/predictions/
+data/annotations/factuality_sample*.csv
