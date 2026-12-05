@@ -70,10 +70,15 @@ def rouge_l(hyps: Sequence[str], refs: Sequence[str]) -> np.ndarray:
     return np.array([scorer.score(r, h)["rougeL"].fmeasure for h, r in zip(hyps, refs)])
 
 
-def distinct_fn(hyps: Sequence[str], n: int) -> ScoreFn:
-    """Distinct-n: unique n-grams / all n-grams over the set of outputs (diversity, 0-1).
-
+def distinct_fn(hyps: Sequence[str], n: int, sample_size: int = 500, n_draws: int = 10) -> ScoreFn:
+    """Distinct-n: unique n-grams / all n-grams in a set of outputs (diversity, 0-1).
     A system that always says "Good move." scores close to 0.
+
+    The ratio shrinks as the set grows, and a bootstrap resample repeats rows, which
+    lowers it further: a plain bootstrap of distinct-n is biased (the interval did not
+    even contain the point estimate). So it is measured on `sample_size` *different*
+    rows drawn without replacement, averaged over `n_draws` draws. Every subset and
+    system is then compared at the same size.
     """
     ids: dict[tuple[str, ...], int] = {}
     per_row = []
@@ -82,9 +87,15 @@ def distinct_fn(hyps: Sequence[str], n: int) -> ScoreFn:
         per_row.append(np.array([ids.setdefault(tuple(tokens[i : i + n]), len(ids))
                                  for i in range(len(tokens) - n + 1)], dtype=np.int64))
 
-    def score(idx: np.ndarray) -> float:
-        grams = np.concatenate([per_row[i] for i in idx]) if len(idx) else np.array([])
+    def ratio(rows: np.ndarray) -> float:
+        grams = np.concatenate([per_row[i] for i in rows])
         return float(len(np.unique(grams)) / len(grams)) if len(grams) else 0.0
+
+    def score(idx: np.ndarray) -> float:
+        rows = np.unique(idx)
+        rng = np.random.default_rng(int(idx.sum()) % 2**32)  # deterministic for a given resample
+        size = min(sample_size, len(rows))
+        return float(np.mean([ratio(rng.choice(rows, size, replace=False)) for _ in range(n_draws)]))
 
     return score
 

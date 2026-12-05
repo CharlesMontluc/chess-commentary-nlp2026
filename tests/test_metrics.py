@@ -34,8 +34,18 @@ def test_rouge_l_identical_and_disjoint() -> None:
 
 
 def test_distinct_n() -> None:
-    assert distinct_fn(["good move", "good move", "good move"], 1)(np.arange(3)) == 2 / 6
+    assert math.isclose(distinct_fn(["good move", "good move", "good move"], 1)(np.arange(3)), 2 / 6)
     assert distinct_fn(["a b", "c d"], 2)(np.arange(2)) == 1.0
+
+
+def test_distinct_n_bootstrap_interval_contains_point() -> None:
+    # Regression: with a plain bootstrap, repeated rows pushed the interval below the point.
+    # Word frequencies follow a Zipf law, like real text (5,000 word types).
+    rng = np.random.default_rng(0)
+    ranks = np.minimum(rng.zipf(1.3, size=(2000, 10)), 5000)
+    hyps = [" ".join(f"w{r}" for r in row) for row in ranks]
+    point, low, high = bootstrap_ci(distinct_fn(hyps, 1, sample_size=200), 2000, n_boot=200)
+    assert low <= point <= high
 
 
 def test_mean_and_ratio() -> None:
