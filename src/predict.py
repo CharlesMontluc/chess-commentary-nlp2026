@@ -15,10 +15,9 @@ from pathlib import Path
 
 import pandas as pd
 import torch
-from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
 
 from src.engine_features import KEY
-from src.train import autocast_dtype, generate_comments, pick_device, to_texts
+from src.train import autocast_dtype, generate_comments, load_model, pick_device, to_texts
 
 
 def system_name(checkpoint: Path) -> str:
@@ -40,7 +39,7 @@ def run_settings(checkpoint: Path, config: dict) -> dict:
 def _fingerprint(checkpoint: Path, settings: dict, test: pd.DataFrame) -> dict:
     """What the cached predictions depend on: the weights (file sizes and times), the
     input and decoding settings, and the test rows."""
-    weights = sorted(checkpoint.glob("*.safetensors"))
+    weights = sorted(checkpoint.glob("*.safetensors"))  # full model, or LoRA adapters
     return {"checkpoint": str(checkpoint.resolve()),
             "weights": [[w.name, w.stat().st_size, w.stat().st_mtime] for w in weights],
             "inputs": settings["inputs"], "max_source_tokens": settings["max_source_tokens"],
@@ -60,8 +59,8 @@ def predict_checkpoint(checkpoint: Path, test: pd.DataFrame, config: dict, cache
 
     device = pick_device("auto")  # whatever the run was trained on
     dtype = autocast_dtype("auto", device)
-    model = AutoModelForSeq2SeqLM.from_pretrained(checkpoint).to(device)
-    tokenizer = AutoTokenizer.from_pretrained(checkpoint)
+    model, tokenizer = load_model(checkpoint, settings, trainable=False)
+    model.to(device)
     sources, _ = to_texts(test, settings)
     print(f"{name}: generating {len(sources):,} comments on {device} ...")
     predictions = generate_comments(model, tokenizer, sources, settings, device, dtype)

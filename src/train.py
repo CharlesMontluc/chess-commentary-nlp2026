@@ -1,4 +1,6 @@
-"""Fine-tune a seq2seq model (Flan-T5) to write the comment of a chess move.
+"""Fine-tune a model to write the comment of a chess move: a seq2seq model (Flan-T5,
+section `training`) or, with `--section training_qwen`, a decoder-only model with LoRA
+adapters (Qwen2.5-0.5B-Instruct; the model-specific parts are in src/causal_lm.py).
 
 Input: the text of src/inputs.py (position, move, engine features, concepts).
 Target: the human comment. Loss: token cross-entropy (teacher forcing).
@@ -34,6 +36,7 @@ import pandas as pd
 import torch
 from transformers import AutoModelForSeq2SeqLM, AutoTokenizer, get_linear_schedule_with_warmup
 
+from src.causal_lm import encode_causal, generate_causal, load_causal
 from src.data import load_examples, load_features
 from src.engine_features import KEY
 from src.evaluate import claims_table, score_functions
@@ -42,7 +45,19 @@ from src.utils import DEFAULT_CONFIG, REPO_ROOT, load_config
 
 # Settings that must not change when a run is resumed (the others, e.g. max_steps, may).
 MUST_MATCH_ON_RESUME = ["model", "data", "inputs", "max_source_tokens", "max_target_tokens", "batch_size",
-                        "learning_rate", "weight_decay", "warmup_ratio", "epochs", "limit_train"]
+                        "learning_rate", "weight_decay", "warmup_ratio", "epochs", "limit_train", "kind", "lora"]
+
+
+def is_causal(cfg: dict) -> bool:
+    """Decoder-only model with LoRA (src/causal_lm.py)? Default: seq2seq (Flan-T5)."""
+    return cfg.get("kind", "seq2seq") == "causal"
+
+
+def load_model(source: str | Path, cfg: dict, trainable: bool = True):
+    """(model, tokenizer) from the hub name or a checkpoint folder."""
+    if is_causal(cfg):
+        return load_causal(source, cfg, trainable)
+    return AutoModelForSeq2SeqLM.from_pretrained(source), AutoTokenizer.from_pretrained(source)
 
 
 # ---------------------------------------------------------------------------
@@ -69,6 +84,8 @@ def to_texts(rows: pd.DataFrame, cfg: dict) -> tuple[list[str], list[str]]:
 def encode(tokenizer, sources: list[str], targets: list[str], cfg: dict) -> dict[str, torch.Tensor]:
     """Tokenize one batch, padded to its longest text. Padding in the labels is set to
     -100 so the loss ignores it."""
+    if is_causal(cfg):
+        return encode_causal(tokenizer, sources, targets, cfg)
     batch = tokenizer(sources, max_length=cfg["max_source_tokens"], truncation=True, padding=True,
                       return_tensors="pt")
     target_ids = tokenizer(text_target=targets, max_length=cfg["max_target_tokens"], truncation=True,
@@ -135,6 +152,8 @@ def validation_loss(model, tokenizer, sources: list[str], targets: list[str], cf
 def generate_comments(model, tokenizer, sources: list[str], cfg: dict, device: torch.device,
                       dtype: torch.dtype | None) -> list[str]:
     """Generate one comment per input text, with the decoding settings of the config."""
+    if is_causal(cfg):
+        return generate_causal(model, tokenizer, sources, cfg, device, dtype)
     model.eval()
     comments, size = [], 2 * cfg["batch_size"]
     for start in range(0, len(sources), size):
@@ -229,16 +248,15 @@ def train(config: dict, model=None, tokenizer=None) -> Path:
 
     resume = resume_folder(run)
     if model is None:
-        source = resume or cfg["model"]
-        model = AutoModelForSeq2SeqLM.from_pretrained(source)
-        tokenizer = AutoTokenizer.from_pretrained(source)
+        model, tokenizer = load_model(resume or cfg["model"], cfg)
     model.to(device).train()
-    optimizer = torch.optim.AdamW(model.parameters(), lr=cfg["learning_rate"], weight_decay=cfg["weight_decay"])
+    trainable = [p for p in model.parameters() if p.requires_grad]  # all of them, or the LoRA adapters only
+    optimizer = torch.optim.AdamW(trainable, lr=cfg["learning_rate"], weight_decay=cfg["weight_decay"])
     scheduler = get_linear_schedule_with_warmup(optimizer, math.ceil(cfg["warmup_ratio"] * total_steps), total_steps)
     state = {"step": 0, "best_val_loss": float("inf"), "config": cfg}
     if resume:
         saved = torch.load(resume / "state.pt", weights_only=False)
-        changed = [k for k in MUST_MATCH_ON_RESUME if saved["config"][k] != cfg[k]]
+        changed = [k for k in MUST_MATCH_ON_RESUME if saved["config"].get(k) != cfg.get(k)]
         if changed:
             raise SystemExit(f"{run} was started with other settings ({changed}): use another run_name")
         optimizer.load_state_dict(saved["optimizer"])
@@ -293,7 +311,7 @@ def train(config: dict, model=None, tokenizer=None) -> Path:
             checkpoint()
     print(f"done: step {state['step']:,} of {total_steps:,}, best val loss {state['best_val_loss']:.4f}")
     if state["step"] == total_steps:  # finished: score best/ on the val sample, then free the Drive space
-        best = AutoModelForSeq2SeqLM.from_pretrained(run / "best").to(device)
+        best = load_model(run / "best", cfg, trainable=False)[0].to(device)
         report, sample = val_sample_report(best, tokenizer, val_rows, cfg, config, device, dtype)
         sample.to_csv(run / "val_sample.csv", index=False)
         (run / "val_metrics.json").write_text(json.dumps(report, indent=1, default=float))
@@ -306,8 +324,10 @@ def train(config: dict, model=None, tokenizer=None) -> Path:
 
 def main() -> None:
     """Command line: the config file plus a few overrides."""
-    parser = argparse.ArgumentParser(description="Fine-tune Flan-T5 on the chess comments.")
+    parser = argparse.ArgumentParser(description="Fine-tune a model on the chess comments.")
     parser.add_argument("--config", default=DEFAULT_CONFIG, type=Path)
+    parser.add_argument("--section", default="training",
+                        help="config section, e.g. training_qwen (its keys override those of `training`)")
     parser.add_argument("--lr", type=float, help="learning rate (overrides training.learning_rate)")
     parser.add_argument("--model", help="hub name, e.g. google/flan-t5-small for the ablations")
     parser.add_argument("--run-name")
@@ -319,6 +339,8 @@ def main() -> None:
     parser.add_argument("--max-steps", type=int)
     args = parser.parse_args()
     config = load_config(args.config)
+    if args.section != "training":  # same data, inputs, validation and decoding; only the listed keys differ
+        config["training"] = {**config["training"], **config[args.section]}
     overrides = {"learning_rate": args.lr, "model": args.model, "run_name": args.run_name,
                  "output_dir": args.output_dir, "batch_size": args.batch_size, "device": args.device, "limit_train": args.limit_train,
                  "limit_val": args.limit_val, "max_steps": args.max_steps}

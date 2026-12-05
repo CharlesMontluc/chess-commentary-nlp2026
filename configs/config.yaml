@@ -87,3 +87,17 @@ training:                 # src/train.py (seq2seq fine-tuning, Flan-T5)
   limit_train: null       # use only the first N training rows (smoke tests)
   limit_val: null
   max_steps: null         # stop after N steps (smoke tests)
+
+training_qwen:            # python -m src.train --section training_qwen
+                          # only these keys differ from `training`: same data, inputs, validation,
+                          # val sample and decoding (src/causal_lm.py)
+  kind: causal            # decoder-only model with LoRA adapters
+  model: Qwen/Qwen2.5-0.5B-Instruct
+  learning_rate: 2.0e-4   # usual for LoRA (adapters start at zero and need larger steps than full fine-tuning)
+  lr_sweep: null          # one learning rate (no sweep for Qwen in the plan)
+  lora:                   # peft.LoraConfig
+    r: 16                 # rank of the update matrices
+    lora_alpha: 32        # scale alpha / r = 2
+    lora_dropout: 0.05
+    target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]  # every linear layer of the blocks
+    bias: none
