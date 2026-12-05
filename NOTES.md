@@ -378,3 +378,5 @@ test 15,405 / 12,561. Concepts: 64.1% of rows empty, 1,993 rows with 2-5 concept
   `val_sample.csv`); `python -m src.sweep` puts every run in one table (loss + these scores).
   Decoding: greedy, at most 128 new tokens (`training.generation`). If a disconnect hits during
   this step, rerunning repeats only this step (the run is marked done after it).
+- **Decoding fixed (decision):** greedy, at most 128 new tokens, for the validation sample and
+  identical for the test evaluation of every model (`training.generation`).
