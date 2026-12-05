@@ -467,7 +467,7 @@ test 15,405 / 12,561. Concepts: 64.1% of rows empty, 1,993 rows with 2-5 concept
   steps than full fine-tuning); weight decay, warm-up, schedule, batch 16 and 3 epochs as Flan-T5.
   The base model is loaded in fp32 and frozen; bf16 autocast on GPUs that support it, as Flan-T5.
 - **Decoding:** Qwen's own generation config *samples* (temperature 0.7, top-p 0.8, top-k 20,
-  repetition penalty 1.05). It is replaced by plain greedy decoding (num_beams 1, at most 128 new
+  repetition penalty 1.1, from its generation_config.json). It is replaced by plain greedy decoding (num_beams 1, at most 128 new
   tokens, stop at `<|im_end|>`) so decoding is identical for every model, as decided.
   Generation pads on the left so each answer directly follows its prompt.
 - **Checkpoints:** best/ and last/ hold the adapters only (plus the tokenizer); last/ also the
