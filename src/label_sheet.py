@@ -13,7 +13,11 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-LABELS = ("correct", "incorrect", "unsure")  # is the claim true in the position?
+# correct / incorrect: the claim is true / false in the position (verification);
+# not_a_claim: the checker extracted something that is not a claim, e.g. a "?" used as a
+# question (extraction error); unsure: left out of both.
+LABELS = ("correct", "incorrect", "unsure", "not_a_claim")
+BUTTON_NAMES = {"correct": "correct", "incorrect": "incorrect", "unsure": "unsure", "not_a_claim": "not a claim"}
 
 
 @dataclass

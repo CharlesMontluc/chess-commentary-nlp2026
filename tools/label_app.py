@@ -4,8 +4,9 @@ engine data of its row, and every click saved to the sheet at once.
 Run from the repository root:
     streamlit run tools/label_app.py
 
-Label = is the claim true in the position? (correct / incorrect / unsure). The checker's
-verdict is shown, so its accuracy is the agreement between the two.
+Label = is the claim true in the position? correct / incorrect / unsure, or "not a claim"
+when the checker extracted something that is not a claim (e.g. a "?" used as a question).
+The checker's verdict is shown; `python -m src.annotations accuracy` compares the two.
 Keyboard: in the notes box, Enter saves the notes (label unchanged) and moves to the next claim.
 """
 
@@ -23,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # streamlit puts t
 
 from src.data import load_test_set  # noqa: E402
 from src.engine_features import KEY  # noqa: E402
-from src.label_sheet import LABELS, first_unlabelled, load_sheet, n_labelled, save_sheet, set_label  # noqa: E402
+from src.label_sheet import BUTTON_NAMES, LABELS, first_unlabelled, load_sheet, n_labelled, save_sheet, set_label  # noqa: E402
 from src.utils import REPO_ROOT, load_config  # noqa: E402
 
 CONFIG = load_config()
@@ -178,18 +179,19 @@ def main() -> None:
         verdict = "correct" if claim["checker_says_correct"] == "True" else "incorrect"
         st.markdown(f"**Claim:** kind `{claim['kind']}`, type `{claim['label']}`, words “{claim['claim_text']}”  \n"
                     f"**Checker says:** {verdict}")
-        current = claim["your_label"] or "not labelled yet"
+        current = BUTTON_NAMES.get(claim["your_label"], claim["your_label"]) or "not labelled yet"
         st.markdown(f"**Your label:** {current}" + (f" — notes: {claim['notes']}" if claim["notes"] else ""))
-        st.caption("Is the claim true in this position?")
+        st.caption("Is the claim true in this position? \"not a claim\": the checker picked up words "
+                   "that state nothing checkable (e.g. a \"?\" asking a question).")
 
         with st.form(f"label_{i}", border=False):
             st.text_input("Notes (Enter = save notes, keep the label, next claim)", value=claim["notes"],
                           key=f"notes_{i}")
             # Enter submits with the first button, so the first one never changes the label.
-            buttons = st.columns(4)
+            buttons = st.columns(1 + len(LABELS))
             buttons[0].form_submit_button("Save notes & next", on_click=save, args=(i, n, None, True))
             for col, label in zip(buttons[1:], LABELS):
-                col.form_submit_button(label, type="primary" if claim["your_label"] == label else "secondary",
+                col.form_submit_button(BUTTON_NAMES[label], type="primary" if claim["your_label"] == label else "secondary",
                                        on_click=save, args=(i, n, label, True))
 
 
