@@ -231,8 +231,10 @@ test 15,405 / 12,561. Concepts: 64.1% of rows empty, 1,993 rows with 2-5 concept
   mistake >= 100 / blunder >= 300.
   - Consequence of the cap: in an already lost (or won) position both evals sit at the cap, so
     every move gets cp_loss 0 ("good"). Missing a mate while staying above +1000 is not a loss.
-  - Before and after are separate searches, so the engine's own best move can show a small loss
-    (e.g. 28 cp), always below the inaccuracy threshold in the samples checked.
+  - Before and after are separate searches, so the engine's own best move can show a loss
+    (28 cp in the smoke test; up to ~75 cp found later). The move class already puts "best"
+    first; the factuality checker now also treats the engine's first choice as loss 0 (found
+    because 1.4% of the template's "The best move." were judged false in a dry run).
 - **Material along the engine line:** the move plus 4 plies of the engine's best reply line;
   `pieces_lost_line` / `pieces_won_line` list captured piece types. This is what grounds
   "drops the knight" / "wins a pawn".

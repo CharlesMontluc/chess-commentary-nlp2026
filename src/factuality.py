@@ -162,7 +162,9 @@ def _quality_claims(text: str, pos: Position, thresholds: dict[str, int]) -> lis
             labels.setdefault(label, match.group(0))
     labels.pop("", None)
 
-    loss = pos.features["cp_loss"]
+    # The engine's first choice counts as loss 0: before and after are separate searches,
+    # so its measured loss can be noise (seen up to ~75 cp), and it is never an error.
+    loss = 0 if pos.features["is_best"] else pos.features["cp_loss"]
     minimum = {"blunder": thresholds["blunder"], "mistake": thresholds["mistake"], "inaccuracy": thresholds["inaccuracy"]}
     claims = []
     for label, words in labels.items():

@@ -64,3 +64,10 @@ def test_missing_values_as_nan_like_after_parquet() -> None:
     v = verdicts("Takes material, then Bxg4.", BLUNDER_FEN, "d1g4", quiet)
     assert v[("material", "takes")] is False  # NaN capture must not count as a capture
     assert v[("notation", "move")] is True  # Bxg4 is still legal right after 2.Qg4 (no reply needed)
+
+
+def test_engine_best_move_is_never_an_error() -> None:
+    # Search noise: the engine's own move measured at 74 cp loss is still a "good" move.
+    noisy_best = {**BLUNDER, "is_best": True, "cp_loss": 74}
+    assert verdicts("The best move.", BLUNDER_FEN, "d1g4", noisy_best) == {("move_quality", "good"): True}
+    assert verdicts("A mistake.", BLUNDER_FEN, "d1g4", noisy_best) == {("move_quality", "mistake"): False}
