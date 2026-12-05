@@ -231,10 +231,15 @@ test 15,405 / 12,561. Concepts: 64.1% of rows empty, 1,993 rows with 2-5 concept
   mistake >= 100 / blunder >= 300.
   - Consequence of the cap: in an already lost (or won) position both evals sit at the cap, so
     every move gets cp_loss 0 ("good"). Missing a mate while staying above +1000 is not a loss.
-  - Before and after are separate searches, so the engine's own best move can show a loss
-    (28 cp in the smoke test; up to ~75 cp found later). The move class already puts "best"
-    first; the factuality checker now also treats the engine's first choice as loss 0 (found
-    because 1.4% of the template's "The best move." were judged false in a dry run).
+  - Before and after are separate searches, so the engine's own best move can show a loss.
+    On the full data: 2,012 best moves (2.1%) have cp_loss >= 50 (1,582 below 100, 43 above
+    300, max 1,544). The big ones are a depth horizon, not noise: the search after the move,
+    rooted one ply later, finds a forced mate that the depth-14 search before the move missed
+    (e.g. eval +544 before, mated in 2 after). The position was already lost, so the move is
+    not to blame. The move class puts "best" first, and the factuality checker also treats the
+    engine's first choice as loss 0 (found because 1.4% of the template's "The best move."
+    were judged false in a dry run). Non-best moves can inherit the same optimistic "before"
+    evaluation: a known limit of the fixed depth.
 - **Material along the engine line:** the move plus 4 plies of the engine's best reply line;
   `pieces_lost_line` / `pieces_won_line` list captured piece types. This is what grounds
   "drops the knight" / "wins a pawn".
@@ -243,6 +248,15 @@ test 15,405 / 12,561. Concepts: 64.1% of rows empty, 1,993 rows with 2-5 concept
   piece in front) is not a pin. Counted before and after the move.
 - **Forks** (`fork_targets`): the moved piece attacks at least two non-pawn enemy pieces that are
   the king, more valuable than the attacker, or undefended.
+- **Full run:** 165,081 unique positions (97,995 moves), about 80 min of engine time on 7
+  processes (the first night was lost to the Mac sleeping; `caffeinate` + the chunk cache made
+  that harmless). Checks: every expected FEN analysed exactly once, no missing score, all
+  scores within +/-1000, one feature row per move, no missing eval/cp_loss/move class.
+  Move classes: best 40.9%, good 30.1%, inaccuracy 9.7%, mistake 12.8%, blunder 6.5%.
+  4 moves have no engine line: positions that are draws by rule (K+B vs K; past the 75-move
+  rule) where the players kept moving; python-chess treats them as finished (eval 0).
+  After the stricter pin rule (rebuilt from the cache in 26 s): a pin on the board after the
+  move in 44.0% of rows (was 52.0%), a fork by the moved piece in 2.5%.
 - Smoke test on 12 commented test moves: "Kd6 ?? ... Checkmate in 3" -> blunder, mate_after -3;
   "O-O ??? White could have won a free rook" -> blunder, best move Bxh8.
 - **Bug found while testing the checker:** the first pin definition (any more valuable piece
