@@ -281,3 +281,42 @@ test 15,405 / 12,561. Concepts: 64.1% of rows empty, 1,993 rows with 2-5 concept
   ("I", "he" are ambiguous: a known error source).
 - Metrics: core claim precision (correct / all core claims), share of comments with at least
   one false core claim, share with at least one core claim (coverage); per kind as well.
+
+### Baselines (step 2-3), evaluated on the drop-mode clean test (12,561 rows)
+- Full tables with 95% CIs and paired tests: `results/baselines.md` (`results/baselines.json`).
+  `python -m src.evaluate` reruns everything (about 3.5 min with BERTScore cached in
+  `results/predictions/`, gitignored). Two reruns gave identical numbers.
+
+| system | BLEU | chrF | ROUGE-L | BERTScore | claim prec. | false-claim rate | coverage | length | distinct-1 | distinct-2 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| human | - | - | - | - | 65.2 | 22.3 | 47.9 | 16.4 | 28.6 | 78.1 |
+| template | 0.1 | 5.7 | 7.8 | 18.5 | 100.0 | 0.0 | 66.9 | 3.9 | 9.6 | 20.7 |
+| retrieval | 0.7 | 15.2 | 8.6 | 8.1 | 34.6 | 34.3 | 46.7 | 20.3 | 26.5 | 75.4 |
+
+- **Text metrics disagree.** chrF prefers retrieval (+9.5, p<0.001), BERTScore prefers the
+  template (-10.3 for retrieval, p<0.001): short generic chess sentences sit close to many
+  references in embedding space, while retrieval's long real comments share characters but
+  talk about other things. So no single text metric is the headline; we report chrF and
+  BERTScore together with factuality.
+- **The checker accepts all template claims** (100%): a sanity check, since every template
+  sentence is written from the same engine features the checker uses.
+- **Humans are only 65% "correct"** by the checker. Part is real (annotators misjudge moves,
+  talk about other lines), part is checker strictness (lenient for mate/fork/pin, but quality
+  words in prose and "I"/"he" subjects are error sources). The hand labels will tell us how much.
+- **Retrieval copies comments from other games**, so its claims are mostly wrong (34.6%),
+  except on seen pairs (58.9%, close to the human level there, 72.8%) where the exact
+  position-move key finds the original commentary.
+- Retrieval found an exact key for 706 rows; seen = 762 because seen uses all train rows and
+  retrieval only the clean ones.
+- Per-kind precision, human / retrieval: quality 57.0 / 53.4, check 44.8 / 47.9,
+  mate 46.9 / 23.7, material 40.1 / 25.8, notation 76.3 / 33.9; separate: fork 26.9 / 12.1,
+  pin 87.7 / 67.0 (pin likely inflated by the lenient check; decide after hand labels).
+- **Bug: distinct-n bootstrap.** The interval did not contain the point estimate: a resample
+  repeats rows, which lowers unique/total n-grams, and the ratio also shrinks with set size.
+  Now distinct-n is measured on 500 distinct rows drawn without replacement, averaged over
+  10 draws, so all systems and subsets are compared at the same size. Regression test on a
+  Zipf-like corpus. Remaining quirk: with only 10 draws per resample, a paired interval can
+  touch the point (retrieval - template distinct-1 on unseen: +17.2 [+16.3, +17.2]).
+- **Hand-labelling sheet:** `data/annotations/factuality_sample.csv`, 105 claims (54 human,
+  51 retrieval; per kind 8 the checker says correct + 7 incorrect). Checker accuracy per kind
+  from these labels decides whether fork/pin are kept.
