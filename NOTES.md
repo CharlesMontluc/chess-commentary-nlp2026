@@ -535,3 +535,55 @@ test 15,405 / 12,561. Concepts: 64.1% of rows empty, 1,993 rows with 2-5 concept
   included) come from the trained weights. The warning is harmless. It could be silenced by
   loading with `tie_word_embeddings=False`, but that would be a change on the sweep's code path
   for no change in results, so it is left as is.
+
+### Task 3: ablation setup (config section `ablations`, `notebooks/ablations_colab.ipynb`)
+- **Budget (decision): 1 epoch per run, Flan-T5-base, the learning rate of the sweep winner.**
+  Why: sweep run 1 ran at 1.17 s/step on Colab (bf16 GPU), about 3.5 h for 3 epochs (10,158
+  steps) with validation, so the first plan (4 ablations at 3 epochs plus a second seed, about
+  5 full runs) needed 17-18 GPU hours. The last two epochs add little: run 1's validation
+  loss was 3.047 at step 3,000 (0.9 epoch), 2.974 at 6,000 and 2.943 at the end (10,158), so
+  only 0.10 more after step 3,000 (0.07, then 0.03). A 1-epoch run should therefore rank the
+  input and data choices much as a 3-epoch run would (an assumption, not checked).
+- **Runs (6, about 7 h):** one factor at a time against the full model (clean data, truncate
+  mode, engine and concept blocks):
+
+  | run | change | train rows | steps (1 epoch, batch 16) |
+  |---|---|---:|---:|
+  | full | none (reference at the same budget) | 54,191 | 3,386 |
+  | full_seed43 | training seed 43 (run-to-run variance) | 54,191 | 3,386 |
+  | no_engine | no engine block in the input | 54,191 | 3,386 |
+  | no_concepts | no concepts block in the input | 54,191 | 3,386 |
+  | raw_data | raw training rows (no cleaning) | 68,605 | 4,287 |
+  | drop_mode | long comments dropped, not truncated | 44,630 | 2,789 |
+
+  20,620 steps x 1.17 s = 6.7 h, plus validation (every 1,000 steps and at the end) and the
+  500-row validation sample of each run, about 7 h.
+- **Same epochs, not same steps, for the data ablations (decision):** raw_data gets 27% more
+  steps and drop_mode 18% fewer than the full model. The step counts are reported with the
+  results: these two ablations change the amount of training as well as its content.
+- **Fair reference:** the full model is retrained at 1 epoch (`full`), so every ablation is
+  compared with a model of the same budget. This is not the 3-epoch run cut at epoch 1: the
+  learning rate decays to zero over the 1 epoch. A second seed (`full_seed43`) measures how much
+  two identical runs differ; an ablation's difference smaller than that is not interpreted.
+  The seed changes the data order and dropout only (`training.seed`, null = global seed); the
+  500 validation-sample rows stay those of the global seed (checked: same rows for seeds 42/43).
+- **The reported model stays the 3-epoch sweep winner.** The ablation table is labelled
+  "1-epoch budget" wherever it appears.
+- **Bias (limitation for the report):** the learning rate was selected by the sweep for the full
+  3-epoch setup and is reused for every ablation, untuned. This can only favour the full model,
+  and the best learning rate for 1 epoch may differ from the best for 3. The second seed helps
+  judge whether differences are larger than run-to-run noise, not this bias.
+- **Implementation:** `python -m src.train --ablation <name>` = `training`, then the shared
+  `ablations` keys (learning rate, epochs), then the run's own change (nested keys merged, so
+  `inputs: {concepts: false}` keeps `engine_features: true`). Run folders
+  `ablation-1ep_<name>`, in their own Drive folder (`MyDrive/chess-commentary/ablations`).
+  **The learning rate is set in one place, `ablations.learning_rate`** (null until the sweep
+  ends; the runs refuse to start while it is null). `seed` was added to the settings that must
+  match on resume.
+- **Checks:** tests that each ablation differs from the full model in exactly its one factor
+  (plus learning rate, epochs and run name) and that a missing learning rate or unknown name
+  stops the run. The default training path is unchanged: a 3-step flan-t5-small run before and
+  after the change gives bit-identical weights, optimizer state and logs. Three ablation runs
+  (full, full_seed43, no_engine) ran end to end on CPU with flan-t5-small (32 rows); no_engine's
+  inputs have no engine block. The notebook loop stops at the first failed run (checked in
+  IPython). Its last cell rescores the ablation runs (copy rate) and writes `ablations.md`.
