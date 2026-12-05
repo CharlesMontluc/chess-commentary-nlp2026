@@ -108,9 +108,15 @@ def _on_subset(fn: ScoreFn, rows: np.ndarray) -> ScoreFn:
 def labelling_sample(claims_by_system: dict[str, list], texts_by_system: dict[str, list[str]],
                      test: pd.DataFrame, per_kind: int, seed: int) -> pd.DataFrame:
     """A sample of claims to label by hand: per claim kind, about half with checker verdict
-    "correct" and half "incorrect", so the accuracy of both verdicts can be measured."""
+    "correct" and half "incorrect", so the accuracy of both verdicts can be measured.
+
+    Only human-written text is sampled (the references and the retrieved comments): the
+    template is correct by construction, and the learned models imitate human comments.
+    """
     pool = []
     for system, claims in claims_by_system.items():
+        if system not in (HUMAN, "retrieval"):
+            continue
         for i, row_claims in enumerate(claims):
             for c in row_claims:
                 pool.append({"system": system, "row": i, "kind": c.kind, "label": c.label,
@@ -142,6 +148,20 @@ def labelling_sample(claims_by_system: dict[str, list], texts_by_system: dict[st
 # ---------------------------------------------------------------------------
 
 
+def cached_bertscore(system: str, texts: list[str], refs: list[str], config: dict) -> np.ndarray:
+    """BERTScore is the slow metric: reuse the per-row values saved next to the predictions
+    when the predictions and references are unchanged."""
+    path = REPO_ROOT / config["evaluation"]["results_dir"] / "predictions" / f"{system}.parquet"
+    if path.exists():
+        saved = pd.read_parquet(path)
+        if ("bertscore" in saved and saved["prediction"].tolist() == list(texts)
+                and saved["comment"].tolist() == list(refs)):
+            return saved["bertscore"].to_numpy()
+    scores = bertscore_f1(texts, refs, config["evaluation"]["bertscore_model"])
+    pd.DataFrame({"comment": refs, "prediction": texts, "bertscore": scores}).to_parquet(path)
+    return scores
+
+
 def evaluate(predictions: dict[str, list[str]], test: pd.DataFrame, config: dict,
              comparisons: list[tuple[str, str]]) -> tuple[dict, dict[str, list]]:
     """Scores with CIs per system and subset, and paired tests for the given comparisons."""
@@ -153,7 +173,7 @@ def evaluate(predictions: dict[str, list[str]], test: pd.DataFrame, config: dict
         print(f"scoring {system} ...")
         claims, claim_lists = claims_table(texts, test, thresholds)
         claims_by_system[system] = claim_lists
-        bert = None if system == HUMAN else bertscore_f1(texts, refs, ev["bertscore_model"])
+        bert = None if system == HUMAN else cached_bertscore(system, texts, refs, config)
         fns[system] = score_functions(texts, None if system == HUMAN else refs, claims, bert)
 
     results: dict = {"scores": {}, "paired": {}, "subset_sizes": {}}
@@ -233,8 +253,6 @@ def main() -> None:
     test = load_test_set(config)
     print(f"test rows: {len(test):,} (seen {test.seen.sum():,}, move<=10 {test.early.sum():,})")
     predictions, source = predict_baselines(test, config)
-    for system, texts in predictions.items():
-        pd.DataFrame({"comment": test["comment"], "prediction": texts}).to_parquet(out / "predictions" / f"{system}.parquet")
 
     results, claims_by_system = evaluate(predictions, test, config, comparisons=[("retrieval", "template")])
     results["retrieval_source"] = source.value_counts().to_dict()
