@@ -8,7 +8,12 @@ overridden on the command line (learning rate for the sweep, output folder on Co
 A run lives in <output_dir>/<run_name>/:
   last/       model + tokenizer + state.pt (optimizer, scheduler, step, RNG): the resume point
   best/       model + tokenizer with the lowest validation loss so far (used for evaluation)
+  config.json the training settings of the run
   log.jsonl   training and validation losses
+  val_metrics.json, val_sample.csv
+              at the end: the best/ model generates on a fixed sample of validation rows,
+              scored with chrF, BLEU, ROUGE-L and the factuality checker (sweep table:
+              python -m src.sweep)
   done.json   written when all epochs are done; last/ (2.8 GB for flan-t5-base, mostly the
               optimizer state) is then deleted to save Drive space
 Running the same command again resumes from last/ (e.g. after a Colab disconnect) and
@@ -25,10 +30,13 @@ import time
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import torch
 from transformers import AutoModelForSeq2SeqLM, AutoTokenizer, get_linear_schedule_with_warmup
 
 from src.data import load_examples, load_features
+from src.engine_features import KEY
+from src.evaluate import claims_table, score_functions
 from src.inputs import build_source
 from src.utils import DEFAULT_CONFIG, REPO_ROOT, load_config
 
@@ -42,14 +50,18 @@ MUST_MATCH_ON_RESUME = ["model", "data", "inputs", "max_source_tokens", "max_tar
 # ---------------------------------------------------------------------------
 
 
-def load_texts(split: str, cfg: dict, config: dict) -> tuple[list[str], list[str]]:
-    """(input texts, target comments) of a split, as set in the training config."""
+def load_rows(split: str, cfg: dict, config: dict) -> pd.DataFrame:
+    """The examples of a split (with engine features), as set in the training config."""
     data = cfg["data"]
     clean = True if split == "val" else data["clean"]  # validation is always the clean rows
     mode = data["val_mode"] if split == "val" else data["mode"]
     rows = load_examples(split, clean=clean, mode=mode, config=config, features=load_features(config))
-    limit = cfg["limit_val"] if split == "val" else cfg["limit_train"]
-    records = rows.to_dict("records")[:limit]
+    return rows.iloc[:cfg["limit_val"] if split == "val" else cfg["limit_train"]].reset_index(drop=True)
+
+
+def to_texts(rows: pd.DataFrame, cfg: dict) -> tuple[list[str], list[str]]:
+    """(input texts, target comments) of some examples."""
+    records = rows.to_dict("records")
     sources = [build_source(r, cfg["inputs"]["engine_features"], cfg["inputs"]["concepts"]) for r in records]
     return sources, [r["comment"] for r in records]
 
@@ -119,6 +131,41 @@ def validation_loss(model, tokenizer, sources: list[str], targets: list[str], cf
     return total / n_tokens
 
 
+@torch.no_grad()
+def generate_comments(model, tokenizer, sources: list[str], cfg: dict, device: torch.device,
+                      dtype: torch.dtype | None) -> list[str]:
+    """Generate one comment per input text, with the decoding settings of the config."""
+    model.eval()
+    comments, size = [], 2 * cfg["batch_size"]
+    for start in range(0, len(sources), size):
+        batch = tokenizer(sources[start:start + size], max_length=cfg["max_source_tokens"], truncation=True,
+                          padding=True, return_tensors="pt").to(device)
+        with torch.autocast(device.type, dtype=dtype, enabled=dtype is not None):
+            ids = model.generate(**batch, **cfg["generation"])
+        comments += tokenizer.batch_decode(ids, skip_special_tokens=True)
+    return comments
+
+
+def val_sample_report(model, tokenizer, val_rows: pd.DataFrame, cfg: dict, config: dict,
+                      device: torch.device, dtype: torch.dtype | None) -> tuple[dict, pd.DataFrame]:
+    """Generate on a fixed sample of validation rows and score it like the test set
+    (src/evaluate.py; no BERTScore). The sample depends only on the seed, so every run of
+    a sweep is scored on the same rows. The human comments of these rows are scored too,
+    as a reference for the factuality numbers."""
+    rng = np.random.default_rng(config["seed"])
+    rows = val_rows.iloc[np.sort(rng.choice(len(val_rows), min(cfg["sample_size"], len(val_rows)), replace=False))]
+    rows = rows.reset_index(drop=True)
+    sources, refs = to_texts(rows, cfg)
+    predictions = generate_comments(model, tokenizer, sources, cfg, device, dtype)
+    everything = np.arange(len(rows))
+    report = {"n_rows": len(rows), "generation": cfg["generation"]}
+    for name, texts, references in (("model", predictions, refs), ("human", refs, None)):
+        claims, _ = claims_table(texts, rows, config["engine"]["thresholds"])
+        report[name] = {metric: fn(everything) for metric, fn in score_functions(texts, references, claims, None).items()}
+    sample = rows[list(KEY)].assign(source=sources, reference=refs, prediction=predictions)
+    return report, sample
+
+
 # ---------------------------------------------------------------------------
 # Checkpoints
 # ---------------------------------------------------------------------------
@@ -168,12 +215,14 @@ def train(config: dict, model=None, tokenizer=None) -> Path:
     if (run / "done.json").exists():
         print(f"{run} is finished: {(run / 'done.json').read_text()}")
         return run
+    (run / "config.json").write_text(json.dumps(cfg, indent=1))  # the settings of the run (sweep table)
     device = pick_device(cfg["device"])
     dtype = autocast_dtype(cfg["precision"], device)
     torch.manual_seed(seed)
 
-    train_src, train_tgt = load_texts("train", cfg, config)
-    val_src, val_tgt = load_texts("val", cfg, config)
+    train_src, train_tgt = to_texts(load_rows("train", cfg, config), cfg)
+    val_rows = load_rows("val", cfg, config)
+    val_src, val_tgt = to_texts(val_rows, cfg)
     steps_per_epoch = len(train_src) // cfg["batch_size"]  # the last incomplete batch is dropped
     total_steps = cfg["epochs"] * steps_per_epoch           # the schedule ignores max_steps
     stop_at = min(total_steps, cfg["max_steps"] or total_steps)
@@ -243,8 +292,14 @@ def train(config: dict, model=None, tokenizer=None) -> Path:
         if step % cfg["save_every"] == 0 or last:
             checkpoint()
     print(f"done: step {state['step']:,} of {total_steps:,}, best val loss {state['best_val_loss']:.4f}")
-    if state["step"] == total_steps:  # finished: best/ is what is evaluated; free the Drive space
-        (run / "done.json").write_text(json.dumps({"steps": total_steps, "best_val_loss": state["best_val_loss"]}))
+    if state["step"] == total_steps:  # finished: score best/ on the val sample, then free the Drive space
+        best = AutoModelForSeq2SeqLM.from_pretrained(run / "best").to(device)
+        report, sample = val_sample_report(best, tokenizer, val_rows, cfg, config, device, dtype)
+        sample.to_csv(run / "val_sample.csv", index=False)
+        (run / "val_metrics.json").write_text(json.dumps(report, indent=1, default=float))
+        print("val sample:", {k: round(v, 4) for k, v in report["model"].items() if not k.startswith(("precision_", "coverage_"))})
+        (run / "done.json").write_text(json.dumps({"steps": total_steps, "best_val_loss": state["best_val_loss"],
+                                                   "config": cfg}, indent=1))
         shutil.rmtree(run / "last")
     return run
 

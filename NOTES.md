@@ -368,3 +368,13 @@ test 15,405 / 12,561. Concepts: 64.1% of rows empty, 1,993 rows with 2-5 concept
   requirements except torch (Colab's torch matches its CUDA driver), unpacks the processed data
   (`data/processed/colab_data.tar.gz`, uploaded once to Drive, never committed), runs the tests
   and launches the first sweep run with checkpoints on Drive.
+- **Decisions (review):** validation always on the drop-mode clean val split; checkpoint and
+  learning rate selected by validation loss; sweep 3e-5 / 1e-4 / 3e-4.
+- **End-of-run scores on a validation sample:** when a run is finished, its `best/` checkpoint
+  generates on 500 fixed validation rows (drawn with the global seed, so the same rows for every
+  run) and they are scored like the test set, without BERTScore: chrF, BLEU, ROUGE-L, claim
+  precision, false-claim rate, coverage, length, distinct-n. The human comments of the same rows
+  are scored too (factuality reference). Saved in the run folder (`val_metrics.json`,
+  `val_sample.csv`); `python -m src.sweep` puts every run in one table (loss + these scores).
+  Decoding: greedy, at most 128 new tokens (`training.generation`). If a disconnect hits during
+  this step, rerunning repeats only this step (the run is marked done after it).

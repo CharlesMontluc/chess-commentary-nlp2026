@@ -80,3 +80,22 @@ def test_save_checkpoint_replaces_the_previous_one(tmp_path):
     assert sorted(p.name for p in path.parent.iterdir()) == ["last"]  # no .tmp / .old left
     assert resume_folder(path.parent) == path
     assert resume_folder(tmp_path) is None
+
+
+def test_sweep_table_lists_finished_and_running_runs(tmp_path):
+    import json
+
+    from src.sweep import sweep_table
+
+    done, running = tmp_path / "t5_lr0.0001", tmp_path / "t5_lr0.0003"
+    for run, lr in ((done, 1e-4), (running, 3e-4)):
+        run.mkdir()
+        (run / "config.json").write_text(json.dumps({"learning_rate": lr}))
+        (run / "log.jsonl").write_text(json.dumps({"step": 1000, "val_loss": 2.5}) + "\n")
+    (done / "done.json").write_text("{}")
+    (done / "val_metrics.json").write_text(json.dumps(
+        {"model": {"chrf": 20.0, "claim_precision": 0.5}, "human": {"claim_precision": 0.65}}))
+    table = sweep_table(tmp_path)
+    assert "| t5_lr0.0001 | 0.0001 | 2.5000 | 1,000 | 20.0 | - | - | 50.0 |" in table
+    assert "| t5_lr0.0003 | 0.0003 | 2.5000 | 1,000 | running (step 1,000) |" in table
+    assert "| human comments |  |  |  | - | - | - | 65.0 |" in table

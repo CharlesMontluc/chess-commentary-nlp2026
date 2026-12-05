@@ -84,7 +84,8 @@ def score_functions(texts: list[str], refs: list[str], claims: pd.DataFrame,
         fns["bleu"] = bleu_fn(texts, refs)
         fns["chrf"] = chrf_fn(texts, refs)
         fns["rouge_l"] = mean_fn(rouge_l(texts, refs))
-        fns["bertscore"] = mean_fn(bertscore)
+        if bertscore is not None:  # optional: the slow metric (left out on the val sample)
+            fns["bertscore"] = mean_fn(bertscore)
     return fns
 
 
