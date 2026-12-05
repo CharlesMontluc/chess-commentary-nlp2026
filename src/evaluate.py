@@ -21,10 +21,12 @@ import pandas as pd
 from src.baselines.retrieval import RetrievalBaseline
 from src.baselines.template import generate as template_generate
 from src.data import load_examples, load_features, load_test_set
+from src.inputs import build_source
 from src.factuality import ALL_KINDS, CORE_KINDS, claim_counts, extract_claims
 from src.metrics import (
     ScoreFn,
     bertscore_f1,
+    copy_flags,
     bleu_fn,
     bootstrap_ci,
     chrf_fn,
@@ -38,7 +40,7 @@ from src.utils import DEFAULT_CONFIG, REPO_ROOT, load_config
 
 HUMAN = "human"  # the reference comments, evaluated for factuality only
 TEXT_METRICS = ["bleu", "chrf", "rouge_l", "bertscore"]
-FACT_METRICS = ["claim_precision", "false_claim_rate", "claim_coverage"]
+FACT_METRICS = ["claim_precision", "false_claim_rate", "claim_coverage", "copy_rate"]
 OTHER_METRICS = ["length", "distinct_1", "distinct_2"]
 
 
@@ -68,8 +70,9 @@ def claims_table(texts: list[str], test: pd.DataFrame, thresholds: dict) -> tupl
 
 
 def score_functions(texts: list[str], refs: list[str], claims: pd.DataFrame,
-                    bertscore: np.ndarray | None) -> dict[str, ScoreFn]:
-    """Every metric of one system as a function of row indices."""
+                    bertscore: np.ndarray | None, sources: list[str] | None = None) -> dict[str, ScoreFn]:
+    """Every metric of one system as a function of row indices. `sources`: the input text
+    of each row, for the copy rate (left out when not given)."""
     false = (claims["n_core"] - claims["ok_core"]) > 0
     fns: dict[str, ScoreFn] = {
         "claim_precision": ratio_fn(claims["ok_core"], claims["n_core"]),
@@ -79,6 +82,8 @@ def score_functions(texts: list[str], refs: list[str], claims: pd.DataFrame,
         "distinct_1": distinct_fn(texts, 1),
         "distinct_2": distinct_fn(texts, 2),
     }
+    if sources is not None:
+        fns["copy_rate"] = mean_fn(copy_flags(texts, sources))
     for kind in ALL_KINDS:
         fns[f"precision_{kind}"] = ratio_fn(claims[f"ok_{kind}"], claims[f"n_{kind}"])
         fns[f"coverage_{kind}"] = mean_fn(claims[f"n_{kind}"] > 0)
@@ -184,13 +189,14 @@ def evaluate(predictions: dict[str, list[str]], test: pd.DataFrame, config: dict
     ev, seed = config["evaluation"], config["seed"]
     thresholds = config["engine"]["thresholds"]
     refs = test["comment"].tolist()
+    sources = [build_source(r) for r in test.to_dict("records")]  # full input (both blocks) for every system
     fns, claims_by_system = {}, {}
     for system, texts in {HUMAN: refs, **predictions}.items():
         print(f"scoring {system} ...")
         claims, claim_lists = claims_table(texts, test, thresholds)
         claims_by_system[system] = claim_lists
         bert = None if system == HUMAN else cached_bertscore(system, texts, refs, config)
-        fns[system] = score_functions(texts, None if system == HUMAN else refs, claims, bert)
+        fns[system] = score_functions(texts, None if system == HUMAN else refs, claims, bert, sources)
 
     results: dict = {"scores": {}, "paired": {}, "subset_sizes": {}}
     for subset, rows in subsets(test).items():
@@ -214,7 +220,8 @@ def _fmt(ci: list | tuple, scale: float = 1.0) -> str:
 
 def markdown_report(results: dict, systems: list[str], extra: str = "") -> str:
     """Human-readable tables (percentages for 0-1 metrics)."""
-    pct = {"rouge_l", "bertscore", "claim_precision", "false_claim_rate", "claim_coverage", "distinct_1", "distinct_2"}
+    pct = {"rouge_l", "bertscore", "claim_precision", "false_claim_rate", "claim_coverage", "copy_rate",
+           "distinct_1", "distinct_2"}
     scale = lambda m: 100.0 if m in pct or m.startswith(("precision_", "coverage_")) else 1.0
     s = results["scores"]
     lines = ["# Results", "", f"Test set: drop-mode clean test, {results['subset_sizes']['all']:,} rows. "

@@ -415,3 +415,24 @@ test 15,405 / 12,561. Concepts: 64.1% of rows empty, 1,993 rows with 2-5 concept
   are measured on fewer rows than the point estimate and sit slightly low (human distinct-2 on
   seen: 78.4 [78.1, 79.8]). Other subsets are large enough. Possible fix: sample
   min(500, 0.6 x subset size) rows for both the point estimate and the resamples.
+
+### Protocol changes after the task-1 review (made before any model result)
+- **Distinct-n on small subsets (decision):** the sample is min(500, 0.6 x subset size) rows, for
+  the point estimate and every resample alike (a resample of n rows holds about 0.63 n distinct
+  rows, so 0.6 n is always available). Only the "seen" subset (762 rows -> 457) is affected;
+  its intervals now contain the point (human distinct-2 on seen: 78.4 [78.1, 79.8] before,
+  79.3 [78.6, 80.2] after). Since the size depends on the subset, **distinct-n is only compared
+  between systems within the same subset**, never across subsets. Every other baseline number is
+  unchanged (checked: only seen distinct-1/2 differ).
+- **Copy rate (new metric, decision):** a comment is *copied* when at least half of its word
+  4-grams (lowercased, words = letters/digits, punctuation dropped) also occur in the input text
+  of its row; comments under 4 words are not copied. Copy rate = share of copied comments,
+  reported next to claim precision and coverage for every system, with CIs and paired tests.
+  The input text is the full one (engine + concepts) for every system, so humans and baselines
+  give a reference and an ablated model cannot look better just because it saw less.
+  Why 4-grams: input fields like "Qh4 (white queen)" share 2-3 word stretches with prose, but four
+  words in the same order match almost only copied text. Baselines: human 0.0%, template 0.0%,
+  retrieval 0.0%. On the 8-step model (first 300 test rows): 2.7%; its copies are long spans of
+  the engine fields ("blunder, loss 497 cp, eval -150 -> -647 for the mover, best Qxf7, reply
+  Qg6", 60% of its 4-grams). Borderline example just under the threshold: "The white queen is the
+  best, but the eval -644 -> -604 for the mover, best Qh3, reply Qxh6." (47%).
