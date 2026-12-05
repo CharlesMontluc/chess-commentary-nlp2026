@@ -320,3 +320,51 @@ test 15,405 / 12,561. Concepts: 64.1% of rows empty, 1,993 rows with 2-5 concept
 - **Hand-labelling sheet:** `data/annotations/factuality_sample.csv`, 105 claims (54 human,
   51 retrieval; per kind 8 the checker says correct + 7 incorrect). Checker accuracy per kind
   from these labels decides whether fork/pin are kept.
+
+### Hand labels of the factuality checker (`src/annotations.py`)
+- The labelling sheet `data/annotations/factuality_sample.csv` contains dataset comments, so it
+  is git-ignored. Committed instead: `data/annotations/factuality_labels.csv` with only the row id
+  (game_id, move_number, mover), the claim id (system, claim_index = position of the claim in
+  `extract_claims(comment)`) and the labels (your_label, notes).
+- `python -m src.annotations export` writes the labels file from the sheet;
+  `python -m src.annotations rebuild` rebuilds the full sheet from the labels file and the
+  downloaded data (retrieval output and claims are deterministic). Round trip on the sheet:
+  identical, every column.
+- `src.evaluate` used to rewrite the sheet on every run, which would have erased the labels:
+  it now keeps an existing sheet.
+
+### Step 3: Flan-T5-base training script (`src/train.py`, `src/inputs.py`)
+- **Input text** (`src/inputs.py`, shared with the Qwen model later): one line,
+  `comment on this chess move | position: <FEN> | move: 29... Nc2 (black knight) | engine:
+  mistake, loss 105 cp, eval 536 -> 431 for the mover, best Nb3, reply Qc1 | line: wins bishop |
+  fork: queen, rook | pins: 1 by the mover | concepts: fork`. " | " instead of newlines because
+  the T5 tokenizer turns newlines into spaces. The engine block (engine/line/fork/pins) and the
+  concepts block are the two input ablations (`training.inputs`).
+  Lengths with the T5 tokenizer: sources 122 tokens on average, max 171 (limit 256, nothing
+  cut); targets 33 on average, 0.37% longer than the 128-token limit (cut). No unknown tokens
+  in the sources.
+- **Training data:** clean train rows of the config mode (truncate, 54,191 rows); the raw and
+  drop variants are config switches. **Validation:** always the drop-mode clean val split
+  (7,869 rows), whatever the training data, so the validation loss is comparable across runs
+  and matches the test set. The checkpoint with the lowest validation loss is kept (`best/`).
+- **Loop:** plain PyTorch (AdamW, weight decay 0.01, linear warm-up over 3% of the steps then
+  linear decay, gradient clipping at 1.0, batch 16, 3 epochs = 10,158 steps). Not the Hugging
+  Face Trainer: it needs `accelerate`, and the plain loop is short enough to read in full.
+  bf16 mixed precision on GPUs that support it, else fp32 (fp16 overflows in T5).
+- **Resuming (Colab):** every 500 steps `last/` holds the model, optimizer, scheduler, step and
+  RNG states; it is written to a temporary folder and then swapped in, so a disconnect during
+  the write leaves the previous checkpoint. The data order of an epoch depends only on
+  (seed, epoch), so a resumed run sees the same batches. Checked: 8 steps in one go vs 4 steps +
+  resume to 8 (flan-t5-small, CPU) give **bit-identical weights**, the same validation loss
+  and the same learning rate. A finished run writes `done.json` and deletes `last/` (2.8 GB for
+  flan-t5-base, mostly AdamW's two moment estimates); a rerun then does nothing.
+- **LR sweep:** 3e-5, 1e-4, 3e-4 (`training.lr_sweep`), log-spaced around the usual range
+  for fine-tuning T5 with AdamW; the run with the lowest validation loss is selected.
+- **Local smoke test** (500 training rows, 64 val rows): flan-t5-small on the Mac GPU (MPS)
+  and flan-t5-base on CPU (3 steps, 6.5 s/step, loss 4.2), both save `best/` and `last/`.
+  flan-t5-base does not fit on the Mac GPU (8 GB shared memory: weights + gradients + AdamW
+  state are about 4 GB before activations), so real runs are on Colab.
+- **Colab:** `notebooks/train_colab.ipynb` mounts Drive, clones the repo, installs the pinned
+  requirements except torch (Colab's torch matches its CUDA driver), unpacks the processed data
+  (`data/processed/colab_data.tar.gz`, uploaded once to Drive, never committed), runs the tests
+  and launches the first sweep run with checkpoints on Drive.
