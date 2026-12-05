@@ -448,3 +448,42 @@ test 15,405 / 12,561. Concepts: 64.1% of rows empty, 1,993 rows with 2-5 concept
   module as plain strings, so nothing but the two label columns can change: a load/save round
   trip of the real sheet is byte-identical (test), and a scripted session (Streamlit AppTest on a
   copy) changed exactly the cells it labelled. All 105 claims render.
+
+### Task 2: Qwen2.5-0.5B-Instruct with LoRA (`src/causal_lm.py`, `--section training_qwen`)
+- **Same pipeline, different model.** `python -m src.train --section training_qwen`: the config
+  section lists only what differs from `training` (kind, model, learning rate, LoRA), so the
+  data (clean truncate train), input text (src/inputs.py), validation protocol (drop-mode clean
+  val, best checkpoint by validation loss), resumable checkpoints, end-of-run scores on the 500
+  fixed validation rows, and decoding are the same by construction.
+- **Prompt:** the input text is the user turn of Qwen's chat template (default system message),
+  the comment is the assistant turn, ended by `<|im_end|>` so the model learns to stop.
+  Qwen tokens: inputs 115 on average (max 146 of 3,000 train rows, limit 256), targets 28 (p99 96,
+  limit 128). **Loss on the answer only:** prompt and padding labels are -100.
+- **LoRA choice:** rank 16, alpha 32 (scale alpha/r = 2), dropout 0.05, on every linear layer of
+  the transformer blocks (q, k, v, o, gate, up, down). Adapting all linear layers, not only the
+  attention projections, matters more than the rank for small models (QLoRA paper finding);
+  r 16 is a common middle value. 8,798,208 trainable parameters, 1.8% of the 494M (computed from
+  the model config). Learning rate 2e-4, usual for LoRA (the adapters start at zero, so larger
+  steps than full fine-tuning); weight decay, warm-up, schedule, batch 16 and 3 epochs as Flan-T5.
+  The base model is loaded in fp32 and frozen; bf16 autocast on GPUs that support it, as Flan-T5.
+- **Decoding:** Qwen's own generation config *samples* (temperature 0.7, top-p 0.8, top-k 20,
+  repetition penalty 1.05). It is replaced by plain greedy decoding (num_beams 1, at most 128 new
+  tokens, stop at `<|im_end|>`) so decoding is identical for every model, as decided.
+  Generation pads on the left so each answer directly follows its prompt.
+- **Checkpoints:** best/ and last/ hold the adapters only (plus the tokenizer); last/ also the
+  optimizer state of the adapters. Resume reloads the adapters with `is_trainable=True`; tested
+  on a tiny Qwen2 model that the trainable parameters come back with the same names, order and
+  values, so the saved optimizer state lines up. `src.predict` loads base + adapters from a run's
+  config.json, so `src.evaluate --checkpoints <qwen run>/best` works as for Flan-T5.
+- **Flan-T5 path unchanged:** src/train.py only gained dispatch points on `training.kind`
+  (default seq2seq). Checked against the previous version on CPU: identical weights, optimizer
+  state, logs and validation-sample scores (partial run and complete run).
+- **Local testing limit:** a Qwen run on the Mac GPU (8 GB shared memory) froze the laptop and
+  was stopped; Qwen is not run locally (CPU at most 8 rows, batch 1, 2 steps if ever needed).
+  Tests use a tiny random Qwen2 model (CPU) with the real tokenizer: answer-only labels and right
+  padding, LoRA trains only adapters with the configured target modules, generation returns only
+  new text with left padding, adapter checkpoint round trip. The real model is first run on Colab
+  (`notebooks/train_qwen_colab.ipynb`).
+- **Merge note:** the distinct-n change (task-1 review) also changes the end-of-run validation
+  scores (distinct-n on 300 of the 500 sample rows instead of 500). Merge `phase3-prep` into main
+  only after the Flan-T5 sweep is finished, so all sweep runs are scored the same way.
