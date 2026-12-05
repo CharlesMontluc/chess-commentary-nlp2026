@@ -380,3 +380,38 @@ test 15,405 / 12,561. Concepts: 64.1% of rows empty, 1,993 rows with 2-5 concept
   this step, rerunning repeats only this step (the run is marked done after it).
 - **Decoding fixed (decision):** greedy, at most 128 new tokens, for the validation sample and
   identical for the test evaluation of every model (`training.generation`).
+
+## Phase 3 preparation (branch `phase3-prep`, while the Flan-T5-base sweep runs)
+
+### Task 1: test-set evaluation of trained checkpoints (`src/predict.py`, `src/evaluate.py`)
+- `python -m src.evaluate --checkpoints <run>/best [...]` adds trained models to the same report
+  as the baselines (`results/test_results.{md,json}`): text metrics, BERTScore, factuality,
+  seen/unseen and move <= 10 / > 10 breakdowns, bootstrap CIs, and paired tests of every model
+  against each baseline (plus retrieval vs template, as before). Without checkpoints the script
+  does exactly what it did (baselines report + labelling sample).
+- **Inputs per model:** each checkpoint is fed the input text it was trained with (engine /
+  concept blocks, token limits read from the run's `config.json`), so ablation checkpoints are
+  evaluated on their own inputs. **Decoding:** the same for every model, `training.generation`
+  of the current config (greedy, at most 128 new tokens; decided).
+- **Cache:** generations in `results/predictions/<run>.generations.parquet`, reused while the
+  checkpoint weights (file sizes and times), input settings, decoding and test rows are unchanged;
+  BERTScore is cached per system as before.
+- `--limit-test N` (first N rows) for quick checks, with its own cache folder and report name, so
+  it can never overwrite the real caches (a 300-row check would otherwise have replaced the
+  baselines' cached BERTScore).
+- A circular import (train -> evaluate -> predict -> train) is avoided by importing `src.predict`
+  inside `evaluate.main`, so `src/train.py` is unchanged while the sweep runs.
+- **Check:** flan-t5-small trained 8 steps on 64 rows (MPS). Full test set: generation of
+  12,561 comments on MPS, BERTScore for the new system only, total about 30 min; a rerun uses
+  the cached predictions (6 min, bootstrap only) and gives identical results. The baselines'
+  numbers inside the combined report are identical to `results/baselines.json`. The smoke-test
+  reports were deleted, not committed.
+- **Seen in the check:** the undertrained model copies the input ("Qh4 (white queen) is a
+  blunder, loss 497 cp, ...") and gets 87% claim precision with 14% coverage. Claim precision
+  alone rewards restating engine facts; it has to be read with coverage, the text metrics and
+  the hand-label accuracy of the checker.
+- **Open question (evaluation protocol):** distinct-n uses 500 distinct rows, but a bootstrap
+  resample of the "seen" subset (762 rows) only has about 481 distinct rows, so its intervals
+  are measured on fewer rows than the point estimate and sit slightly low (human distinct-2 on
+  seen: 78.4 [78.1, 79.8]). Other subsets are large enough. Possible fix: sample
+  min(500, 0.6 x subset size) rows for both the point estimate and the resamples.
