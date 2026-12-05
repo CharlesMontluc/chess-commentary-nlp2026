@@ -1,5 +1,6 @@
 """Loading examples = processed comments joined with their Stockfish features."""
 
+import chess
 import pandas as pd
 
 from src.engine_features import KEY
@@ -50,3 +51,22 @@ def load_test_set(config: dict | None = None) -> pd.DataFrame:
         set(position_key(train_all["previous_fen"], train_all["move_san"])))
     test["early"] = own_move_number(test["previous_fen"]) <= 10
     return test
+
+
+# Helpers on one example (a row with engine features, as a dict)
+
+
+def mate_after(row: dict) -> int | None:
+    """Signed distance to mate after the move (mover's view), None if no forced mate.
+    Parquet stores missing integers as NaN, hence the NaN test (NaN != NaN)."""
+    value = row["mate_after"]
+    return None if value is None or value != value else int(value)
+
+
+def reply_san(row: dict) -> str | None:
+    """The engine's best reply in SAN, e.g. "Bxg4" (None if there is no reply)."""
+    if not isinstance(row["reply_uci"], str):  # missing values are NaN after parquet
+        return None
+    board = chess.Board(row["previous_fen"])
+    board.push_uci(row["move_uci"])
+    return board.san(chess.Move.from_uci(row["reply_uci"]))
