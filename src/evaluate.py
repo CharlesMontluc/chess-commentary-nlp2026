@@ -7,6 +7,8 @@ Every metric gets a bootstrap 95% CI, on all rows and on the breakdowns
 The human references are also run through the factuality checker, as a reference point.
 
 Run with:  python -m src.evaluate            (evaluates the two baselines)
+           python -m src.evaluate --checkpoints runs/flan-t5-base_lr0.0001/best [more ...]
+                                         (baselines + trained models, in one report)
 """
 
 import argparse
@@ -157,10 +159,15 @@ def add_claim_context(sample: pd.DataFrame, test: pd.DataFrame, texts_by_system:
 # ---------------------------------------------------------------------------
 
 
+def predictions_dir(config: dict) -> Path:
+    """Where predictions and per-row BERTScore are cached (git-ignored)."""
+    return REPO_ROOT / config["evaluation"]["results_dir"] / config["evaluation"].get("predictions_subdir", "predictions")
+
+
 def cached_bertscore(system: str, texts: list[str], refs: list[str], config: dict) -> np.ndarray:
     """BERTScore is the slow metric: reuse the per-row values saved next to the predictions
     when the predictions and references are unchanged."""
-    path = REPO_ROOT / config["evaluation"]["results_dir"] / "predictions" / f"{system}.parquet"
+    path = predictions_dir(config) / f"{system}.parquet"
     if path.exists():
         saved = pd.read_parquet(path)
         if ("bertscore" in saved and saved["prediction"].tolist() == list(texts)
@@ -252,25 +259,57 @@ def markdown_report(results: dict, systems: list[str], extra: str = "") -> str:
 
 
 def main() -> None:
-    """Evaluate the baselines and write results/baselines.{json,md} and the labelling sample."""
-    parser = argparse.ArgumentParser(description="Evaluate the baselines on the test set.")
+    """Evaluate the baselines (and trained checkpoints, if given) on the test set.
+
+    Baselines only: results/baselines.{json,md} and the labelling sample.
+    With checkpoints: results/test_results.{json,md}, baselines and models in the same
+    tables, with paired tests of every model against each baseline.
+    --limit-test N keeps the first N test rows (quick checks only): its results and caches
+    get a _firstN suffix so they never mix with the real ones.
+    """
+    parser = argparse.ArgumentParser(description="Evaluate the baselines and trained models on the test set.")
     parser.add_argument("--config", default=DEFAULT_CONFIG, type=Path)
-    config = load_config(parser.parse_args().config)
-    out = REPO_ROOT / config["evaluation"]["results_dir"]
-    (out / "predictions").mkdir(parents=True, exist_ok=True)
+    parser.add_argument("--checkpoints", nargs="*", default=[], type=Path, help="best/ folders of training runs")
+    parser.add_argument("--name", help="report name (default: baselines, or test_results with checkpoints)")
+    parser.add_argument("--limit-test", type=int, help="only the first N test rows (quick check)")
+    args = parser.parse_args()
+    from src.predict import predict_checkpoint, system_name  # here: src.predict imports src.train, which imports this module
 
+    config = load_config(args.config)
+    name = args.name or ("test_results" if args.checkpoints else "baselines")
     test = load_test_set(config)
+    if args.limit_test:
+        test = test.iloc[:args.limit_test].reset_index(drop=True)
+        name += f"_first{args.limit_test}"
+        config["evaluation"]["predictions_subdir"] = f"predictions_first{args.limit_test}"
+    out = REPO_ROOT / config["evaluation"]["results_dir"]
+    predictions_dir(config).mkdir(parents=True, exist_ok=True)
     print(f"test rows: {len(test):,} (seen {test.seen.sum():,}, move<=10 {test.early.sum():,})")
-    predictions, source = predict_baselines(test, config)
 
-    results, claims_by_system = evaluate(predictions, test, config, comparisons=[("retrieval", "template")])
+    predictions, source = predict_baselines(test, config)
+    models = []
+    for checkpoint in args.checkpoints:
+        system = system_name(checkpoint)
+        if system in predictions or system == HUMAN:
+            raise SystemExit(f"two systems named {system!r}")
+        predictions[system] = predict_checkpoint(checkpoint, test, config, predictions_dir(config))
+        models.append(system)
+    comparisons = [("retrieval", "template")] + [(m, b) for m in models for b in ("template", "retrieval")]
+
+    results, claims_by_system = evaluate(predictions, test, config, comparisons=comparisons)
+    results["checkpoints"] = {system_name(c): str(c) for c in args.checkpoints}
     results["retrieval_source"] = source.value_counts().to_dict()
     results["retrieval_source_seen"] = source[test["seen"]].value_counts().to_dict()
-    (out / "baselines.json").write_text(json.dumps(results, indent=1, default=float))
+    (out / f"{name}.json").write_text(json.dumps(results, indent=1, default=float))
 
     extra = ("\n## Retrieval: how the comment was found\n\n" + "\n".join(
         f"- {k}: {v:,} rows" for k, v in results["retrieval_source"].items()) + "\n")
-    (out / "baselines.md").write_text(markdown_report(results, list(predictions), extra))
+    if models:
+        extra += "\n## Checkpoints\n\n" + "\n".join(f"- {s}: `{c}`" for s, c in results["checkpoints"].items()) + "\n"
+    (out / f"{name}.md").write_text(markdown_report(results, list(predictions), extra))
+    if models or args.limit_test:  # the labelling sample is drawn from the full baseline run only
+        print(f"wrote {out / name}.md")
+        return
 
     texts = {HUMAN: test["comment"].tolist(), **predictions}
     sample = labelling_sample(claims_by_system, texts, test, config["evaluation"]["labels_per_kind"], config["seed"])

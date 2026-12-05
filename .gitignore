@@ -235,5 +235,5 @@ models/*
 .DS_Store
 
 # Model outputs contain dataset text: never committed (metrics in results/*.md|json are)
-results/predictions/
+results/predictions*/
 data/annotations/factuality_sample*.csv

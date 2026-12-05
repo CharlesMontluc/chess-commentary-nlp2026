@@ -99,3 +99,21 @@ train_drop = load_split("train", mode="drop")      # clean rows of the other mod
 ```
 
 Data files are never committed to git: use the download script to reproduce them.
+
+## Pipeline
+
+```bash
+python -m src.engine_features        # Stockfish 19, depth 14 (about 80 min on 7 processes; resumes from its cache)
+python -m src.evaluate               # template + retrieval baselines -> results/baselines.{md,json}
+python -m src.train --lr 1e-4        # fine-tune Flan-T5 (config: training) -> models/<run>/best/
+python -m src.sweep                  # one table of the training runs (val loss + val-sample scores)
+python -m src.evaluate --checkpoints models/flan-t5-base_lr0.0001/best [...]
+                                     # baselines + trained models on the test set -> results/test_results.{md,json}
+python -m src.annotations export     # hand labels of the factuality checker, without dataset text
+```
+
+Training on Colab: `notebooks/train_colab.ipynb` (checkpoints on Google Drive, resumes after
+a disconnect). Every evaluation uses the drop-mode clean test split (12,561 rows) with bootstrap
+95% intervals, the seen/unseen and move <= 10 / > 10 breakdowns, and paired bootstrap tests
+of every model against each baseline. Model predictions use greedy decoding, at most 128 new
+tokens, and are cached in `results/predictions/` (git-ignored).
