@@ -1,0 +1,82 @@
+"""Tests for the model inputs and the training script (tiny random T5, no download)."""
+
+import math
+
+import numpy as np
+import pytest
+import torch
+from transformers import T5Config, T5ForConditionalGeneration
+
+from src.inputs import build_source
+from src.train import batch_loss, epoch_order, resume_folder, save_checkpoint
+
+# 1.e4 e5 2.Nf3, a good move; the engine's reply is 2...Nc6.
+ROW = {
+    "previous_fen": "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2", "move_san": "Nf3",
+    "move_uci": "g1f3", "moved_piece": "knight", "captured_piece": float("nan"), "is_castling": False,
+    "is_promotion": False, "is_checkmate": False, "gives_check": False, "move_class": "best", "cp_loss": 0,
+    "eval_before": 30, "eval_after": 32, "best_move_san": "Nf3", "reply_uci": "b8c6", "mate_after": float("nan"),
+    "pieces_won_line": np.array([]), "pieces_lost_line": np.array([]), "fork_targets": np.array([]),
+    "pins_by_mover_after": 0, "concepts": np.array(["development"]),
+}
+
+
+def tiny_t5() -> T5ForConditionalGeneration:
+    torch.manual_seed(0)
+    config = T5Config(vocab_size=100, d_model=16, d_kv=4, d_ff=32, num_layers=1, num_heads=2,
+                      decoder_start_token_id=0, pad_token_id=0)
+    return T5ForConditionalGeneration(config)
+
+
+def test_build_source_fields_and_ablations():
+    full = build_source(ROW)
+    assert "move: 2. Nf3 (white knight)" in full
+    assert "engine: best, loss 0 cp, eval 30 -> 32 for the mover, best Nf3, reply Nc6" in full
+    assert full.endswith("concepts: development")
+    no_engine = build_source(ROW, engine_features=False)
+    assert "engine:" not in no_engine and "concepts: development" in no_engine
+    assert "concepts" not in build_source(ROW, concepts=False)
+
+
+def test_build_source_black_move_capture_and_mate():
+    row = {**ROW, "previous_fen": ROW["previous_fen"].replace(" w ", " b "), "move_san": "Qxf2#",
+           "captured_piece": "pawn", "is_checkmate": True, "gives_check": True, "mate_after": 0,
+           "reply_uci": float("nan"), "concepts": np.array([])}
+    text = build_source(row)
+    assert "move: 2... Qxf2# (black knight, takes pawn, checkmate)" in text
+    assert "reply" not in text and "concepts: none" in text
+
+
+def test_forward_pass_loss_ignores_padding_and_backpropagates():
+    model = tiny_t5()
+    batch = {"input_ids": torch.tensor([[5, 6, 7, 1], [8, 9, 1, 0]]),
+             "attention_mask": torch.tensor([[1, 1, 1, 1], [1, 1, 1, 0]]),
+             "labels": torch.tensor([[10, 11, 1], [12, 1, -100]])}
+    loss = batch_loss(model, batch, torch.device("cpu"), None)
+    assert math.isfinite(loss.item()) and loss.item() > 0
+    loss.backward()
+    assert all(p.grad is not None for p in model.parameters() if p.requires_grad)
+
+
+def test_epoch_order_depends_only_on_seed_and_epoch():
+    assert (epoch_order(100, 1, 42) == epoch_order(100, 1, 42)).all()
+    assert not (epoch_order(100, 1, 42) == epoch_order(100, 2, 42)).all()
+    assert sorted(epoch_order(100, 3, 42)) == list(range(100))
+
+
+class FakeTokenizer:
+    """Stands in for a tokenizer: save_checkpoint only calls save_pretrained."""
+
+    def save_pretrained(self, path):
+        (path / "tokenizer.json").write_text("{}")
+
+
+def test_save_checkpoint_replaces_the_previous_one(tmp_path):
+    model, path = tiny_t5(), tmp_path / "run" / "last"
+    path.parent.mkdir()
+    save_checkpoint(path, model, FakeTokenizer(), {"step": 1})
+    save_checkpoint(path, model, FakeTokenizer(), {"step": 2})
+    assert torch.load(path / "state.pt")["step"] == 2
+    assert sorted(p.name for p in path.parent.iterdir()) == ["last"]  # no .tmp / .old left
+    assert resume_folder(path.parent) == path
+    assert resume_folder(tmp_path) is None
