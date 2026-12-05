@@ -56,3 +56,11 @@ def test_claim_counts() -> None:
     counts = claim_counts(claims)
     assert (counts["n_core"], counts["ok_core"]) == (2, 0)
     assert (counts["n_pin"], counts["ok_pin"]) == (1, 0)
+
+
+def test_missing_values_as_nan_like_after_parquet() -> None:
+    # pandas turns None into NaN: a missing reply or capture must still count as missing.
+    quiet = {**BLUNDER, "reply_uci": float("nan"), "captured_piece": float("nan")}
+    v = verdicts("Takes material, then Bxg4.", BLUNDER_FEN, "d1g4", quiet)
+    assert v[("material", "takes")] is False  # NaN capture must not count as a capture
+    assert v[("notation", "move")] is True  # Bxg4 is still legal right after 2.Qg4 (no reply needed)

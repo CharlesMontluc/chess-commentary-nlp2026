@@ -24,7 +24,7 @@ def _mate(row: dict) -> int | None:
 
 def _reply_san(row: dict) -> str | None:
     """The engine's best reply in SAN, e.g. "Bxg4" (None if there is no reply)."""
-    if not row["reply_uci"]:
+    if not isinstance(row["reply_uci"], str):  # missing values are NaN after parquet
         return None
     board = chess.Board(row["previous_fen"])
     board.push_uci(row["move_uci"])

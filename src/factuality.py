@@ -54,7 +54,8 @@ class Position:
     @cached_property
     def after_reply(self) -> chess.Board | None:
         reply = self.features.get("reply_uci")
-        if not reply or not self.after.is_legal(chess.Move.from_uci(reply)):
+        # Missing values come back from parquet/pandas as NaN, not None: test for a string.
+        if not isinstance(reply, str) or not self.after.is_legal(chess.Move.from_uci(reply)):
             return None
         board = self.after.copy()
         board.push_uci(reply)
@@ -210,7 +211,7 @@ def _material_claims(text: str, pos: Position) -> list[Claim]:
         elif label == "sacrifices":
             correct = (named in given) if named else any(PIECE_VALUES_BY_NAME[p] >= 3 for p in given)
         else:  # takes
-            took = [f["captured_piece"]] if by_mover and f["captured_piece"] else []
+            took = [f["captured_piece"]] if by_mover and isinstance(f["captured_piece"], str) else []
             pool = took + gained
             correct = (named in pool) if named else bool(pool)
         claims.append(Claim("material", label, match.group(0), bool(correct)))
