@@ -45,7 +45,7 @@ from src.utils import DEFAULT_CONFIG, REPO_ROOT, load_config
 
 # Settings that must not change when a run is resumed (the others, e.g. max_steps, may).
 MUST_MATCH_ON_RESUME = ["model", "data", "inputs", "max_source_tokens", "max_target_tokens", "batch_size",
-                        "learning_rate", "weight_decay", "warmup_ratio", "epochs", "limit_train", "kind", "lora"]
+                        "learning_rate", "weight_decay", "warmup_ratio", "epochs", "limit_train", "kind", "lora", "seed"]
 
 
 def is_causal(cfg: dict) -> bool:
@@ -227,7 +227,8 @@ def train(config: dict, model=None, tokenizer=None) -> Path:
     """Train (or resume) the run described by config["training"]; returns the run folder.
     `model`/`tokenizer` can be passed in (tests); otherwise they are loaded from the hub
     or from the resume checkpoint."""
-    cfg, seed = config["training"], config["seed"]
+    cfg = config["training"]
+    seed = config["seed"] if cfg.get("seed") is None else cfg["seed"]  # training randomness only; the val sample keeps config["seed"]
     run = Path(cfg["output_dir"])
     run = (run if run.is_absolute() else REPO_ROOT / run) / run_name(cfg)
     run.mkdir(parents=True, exist_ok=True)
@@ -322,12 +323,33 @@ def train(config: dict, model=None, tokenizer=None) -> Path:
     return run
 
 
+def merge(base: dict, over: dict) -> dict:
+    """`base` with the keys of `over`; nested dicts are merged key by key."""
+    out = dict(base)
+    for key, value in over.items():
+        out[key] = merge(base[key], value) if isinstance(value, dict) and isinstance(base.get(key), dict) else value
+    return out
+
+
+def ablation_config(training: dict, ablations: dict, name: str) -> dict:
+    """The training settings of one ablation run (config section `ablations`): `training`, then
+    the shared ablation settings (learning rate, epochs), then the run's own one-factor change."""
+    if name not in ablations["runs"]:
+        raise SystemExit(f"unknown ablation {name!r}; known: {', '.join(ablations['runs'])}")
+    if ablations["learning_rate"] is None:
+        raise SystemExit("set ablations.learning_rate in the config (the Flan-T5 sweep winner) first")
+    shared = {k: v for k, v in ablations.items() if k not in ("runs", "run_prefix")}
+    cfg = merge(merge(training, shared), ablations["runs"][name] or {})
+    return {**cfg, "run_name": f"{ablations['run_prefix']}_{name}"}
+
+
 def main() -> None:
     """Command line: the config file plus a few overrides."""
     parser = argparse.ArgumentParser(description="Fine-tune a model on the chess comments.")
     parser.add_argument("--config", default=DEFAULT_CONFIG, type=Path)
     parser.add_argument("--section", default="training",
                         help="config section, e.g. training_qwen (its keys override those of `training`)")
+    parser.add_argument("--ablation", help="one run of the config section `ablations`, e.g. no_engine")
     parser.add_argument("--lr", type=float, help="learning rate (overrides training.learning_rate)")
     parser.add_argument("--model", help="hub name, e.g. google/flan-t5-small for the ablations")
     parser.add_argument("--run-name")
@@ -339,7 +361,9 @@ def main() -> None:
     parser.add_argument("--max-steps", type=int)
     args = parser.parse_args()
     config = load_config(args.config)
-    if args.section != "training":  # same data, inputs, validation and decoding; only the listed keys differ
+    if args.ablation:  # learning rate, epochs and the run's one change come from the `ablations` section
+        config["training"] = ablation_config(config["training"], config["ablations"], args.ablation)
+    elif args.section != "training":  # same data, inputs, validation and decoding; only the listed keys differ
         config["training"] = {**config["training"], **config[args.section]}
     overrides = {"learning_rate": args.lr, "model": args.model, "run_name": args.run_name,
                  "output_dir": args.output_dir, "batch_size": args.batch_size, "device": args.device, "limit_train": args.limit_train,

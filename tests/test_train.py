@@ -134,3 +134,36 @@ def test_rescore_recomputes_val_metrics_from_the_saved_sample(tmp_path):
     assert json.loads((run / "val_metrics.orig.json").read_text())["model"] == {"chrf": 1.0}
     with pytest.raises(ValueError):
         rescore_runs(tmp_path, load_config(), val_rows=val_rows.iloc[:1])  # a sample row missing from val
+
+
+def test_each_ablation_changes_one_factor_of_the_full_model():
+    from src.train import ablation_config
+    from src.utils import load_config
+
+    config = load_config()
+    training, ablations = config["training"], {**config["ablations"], "learning_rate": 5e-4}
+    full = ablation_config(training, ablations, "full")
+    budget = {"learning_rate": 5e-4, "epochs": 1, "run_name": "ablation-1ep_full"}
+    assert {k for k in full if full[k] != training.get(k)} == set(budget)
+    assert all(full[k] == v for k, v in budget.items())
+    expected = {"full_seed43": {"seed": 43}, "no_engine": {"inputs": {"engine_features": False, "concepts": True}},
+                "no_concepts": {"inputs": {"engine_features": True, "concepts": False}},
+                "raw_data": {"data": {**training["data"], "clean": False}},
+                "drop_mode": {"data": {**training["data"], "mode": "drop"}}}
+    assert set(ablations["runs"]) == {"full", *expected}
+    for name, change in expected.items():
+        cfg = ablation_config(training, ablations, name)
+        assert cfg["run_name"] == f"ablation-1ep_{name}"
+        assert {k: cfg[k] for k in cfg if cfg[k] != full.get(k) and k != "run_name"} == change
+    assert training["data"]["clean"] and training["inputs"]["concepts"]  # the base config is not modified
+
+
+def test_ablations_need_the_learning_rate_and_a_known_name():
+    from src.train import ablation_config
+    from src.utils import load_config
+
+    config = load_config()
+    with pytest.raises(SystemExit, match="learning_rate"):
+        ablation_config(config["training"], {**config["ablations"], "learning_rate": None}, "full")
+    with pytest.raises(SystemExit, match="unknown ablation"):
+        ablation_config(config["training"], {**config["ablations"], "learning_rate": 1e-4}, "no_engin")

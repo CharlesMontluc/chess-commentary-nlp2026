@@ -87,6 +87,25 @@ training:                 # src/train.py (seq2seq fine-tuning, Flan-T5)
   limit_train: null       # use only the first N training rows (smoke tests)
   limit_val: null
   max_steps: null         # stop after N steps (smoke tests)
+  seed: null              # training seed (data order, dropout); null = the global seed. The val sample always uses the global seed
+
+ablations:                # python -m src.train --ablation <name> (notebooks/ablations_colab.ipynb)
+                          # each run = `training` + the keys below + its own change (nested keys merged)
+  learning_rate: null     # SET ONCE: the learning rate of the Flan-T5 sweep winner (runs refuse to start while null)
+  epochs: 1               # 1-epoch budget for every ablation run, the full-model references included
+  run_prefix: ablation-1ep  # run folders: <run_prefix>_<name>
+  runs:                   # one factor at a time against the full model (clean, truncate, both input blocks)
+    full: {}              # reference at the same budget
+    full_seed43:          # second seed of the reference: run-to-run variance
+      seed: 43            # data order and dropout only; the 500 val-sample rows stay those of the global seed
+    no_engine:
+      inputs: {engine_features: false}
+    no_concepts:
+      inputs: {concepts: false}
+    raw_data:
+      data: {clean: false}
+    drop_mode:
+      data: {mode: drop}
 
 training_qwen:            # python -m src.train --section training_qwen
                           # only these keys differ from `training`: same data, inputs, validation,
