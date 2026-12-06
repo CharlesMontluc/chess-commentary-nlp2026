@@ -92,3 +92,9 @@ def test_copy_flags() -> None:
     # half of the 4-grams copied counts as copied, less does not
     assert copy_flags(["blunder loss 497 cp what a pity"], [source]).tolist() == [0.0]  # 1 of 4
     assert copy_flags(["loss 497 cp eval nice"], [source]).tolist() == [1.0]            # 1 of 2
+
+
+def test_empty_pairs_flags_blank_hypotheses_or_references():
+    from src.metrics import empty_pairs
+
+    assert empty_pairs(["a", "", "  ", "b"], ["x", "y", "z", " "]).tolist() == [False, True, True, True]

@@ -129,15 +129,32 @@ def copy_flags(hyps: Sequence[str], sources: Sequence[str], n: int = 4, threshol
     return np.array(flags, dtype=float)
 
 
+def empty_pairs(hyps: Sequence[str], refs: Sequence[str]) -> np.ndarray:
+    """Rows where the hypothesis or the reference is empty (only whitespace)."""
+    return np.array([not h.strip() or not r.strip() for h, r in zip(hyps, refs)], dtype=bool)
+
+
 def bertscore_f1(hyps: Sequence[str], refs: Sequence[str], model_type: str, batch_size: int = 64) -> np.ndarray:
-    """Sentence-level BERTScore F1 (rescaled with the baseline, so ~0 = unrelated text)."""
+    """Sentence-level BERTScore F1 (rescaled with the baseline, so ~0 = unrelated text).
+
+    An empty text (e.g. a sampled comment that ends at once) gets a raw score of 0, the rule
+    of bert_score itself ("Empty candidate sentence detected; setting raw BERTscores to 0"),
+    rescaled like the others: (0 - b) / (1 - b). It is applied here because bert_score's own
+    path for empty texts fails with transformers 5; the other rows are scored as before."""
     import torch
-    from bert_score import score
+    from bert_score import BERTScorer
 
     device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
-    _, _, f1 = score(list(hyps), list(refs), model_type=model_type, lang="en", rescale_with_baseline=True,
-                     batch_size=batch_size, device=device, verbose=False)
-    return f1.numpy()
+    scorer = BERTScorer(model_type=model_type, lang="en", rescale_with_baseline=True, batch_size=batch_size,
+                        device=device)
+    hyps, refs = list(hyps), list(refs)
+    empty = empty_pairs(hyps, refs)
+    base = float(scorer.baseline_vals[2])  # baseline of F1
+    f1 = np.full(len(hyps), (0.0 - base) / (1.0 - base))
+    keep = np.flatnonzero(~empty)
+    if len(keep):
+        f1[keep] = scorer.score([hyps[i] for i in keep], [refs[i] for i in keep])[2].numpy()
+    return f1
 
 
 # ---------------------------------------------------------------------------
