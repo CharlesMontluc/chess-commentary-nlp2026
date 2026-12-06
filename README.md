@@ -53,10 +53,15 @@ pytest
 
 ## Demo
 
-A Streamlit page: choose an example position or enter a FEN and a move in SAN; it shows the
-board, the comment, the Stockfish features, the factuality checker's verdict on each claim, the
-inference time and the model size. Invalid input (bad FEN, illegal or ambiguous move, finished
-game) gives an error message. Models run on the CPU only (`DEMO_DEVICE=cuda` to use an NVIDIA
+A Streamlit page. It opens on an example move already commented. Choose an example position or
+paste a FEN, then pick the move from the list of legal moves (★ marks Stockfish's best), or type it
+in SAN. The board is shown from the mover's side, before (arrows: the move, Stockfish's best) or
+after the move. The comment shows each claim coloured by the factuality checker (green: verified
+true, red: false, grey: not counted), with the move's class, centipawn loss, best move and an
+evaluation bar before and after, the inference time and the model size; the Stockfish features
+and the model's input text are one click away. A sidebar toggle shows the template baseline's
+comment next to the model's. Invalid input (bad FEN, illegal or ambiguous move, finished game)
+gives an error message. Models run on the CPU only (`DEMO_DEVICE=cuda` to use an NVIDIA
 GPU; the Mac GPU is refused). Needs Stockfish on PATH, or `STOCKFISH_PATH`.
 
 ```bash
@@ -64,7 +69,10 @@ streamlit run app.py                                                  # template
 streamlit run app.py -- --checkpoint models/flan-t5-base_lr3e-05/best  # a trained checkpoint
 ```
 
-Without a checkpoint (or if it fails to load) the page uses the template baseline. A checkpoint is
+The default checkpoint is `demo.checkpoint` in `configs/config.yaml`
+(`models/flan-t5-base_lr3e-05/best`, the final Flan-T5: copy it there from Drive), used if the
+folder exists; `--checkpoint` or `DEMO_CHECKPOINT` override it. Without a checkpoint (or if it
+fails to load) the page uses the template baseline. A checkpoint is
 a `best/` folder of a training run; the run's `config.json` in the parent folder gives its inputs.
 
 Docker (Stockfish from Debian, CPU PyTorch; the checkpoint is mounted, not copied into the image):

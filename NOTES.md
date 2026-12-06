@@ -841,3 +841,21 @@ each) are about 13 GB at the peak, under Kaggle's 20 GB for /kaggle/working.
   checkpoint is mounted, not copied into the image. **The image was not built here** (no Docker
   daemon running): the demo tests were run with the packages the image leaves out blocked, to
   check the app does not need them.
+
+### Demo UI/UX revision
+- Opens on the blunder example (2.Qg4??) already commented, so the page is never empty.
+- Moves are chosen from a list of legal moves in SAN (pieces first, then castling and pawns,
+  alphabetical; ★ marks Stockfish's best at depth 14, cached per position); typing SAN stays
+  available in an expander. Choosing a move comments it.
+- Two columns: the board (from the mover's side; Before with arrows for the move and Stockfish's
+  best, After with the last move and a king in check highlighted) and the result card: the
+  comment in large text with the claims coloured (green verified true, red false, grey "not
+  counted" = a check, mate or material claim called false, which the metric does not count),
+  badges (move class, cp loss, best move, check, capture), evaluation bars before/after from
+  White's side (tanh(cp/400) scale), timings and model size; then one line per claim.
+- Sidebar: the checkpoint is `--checkpoint`, else `DEMO_CHECKPOINT`, else `demo.checkpoint`
+  (config) if that folder exists, else the template baseline; a toggle puts the template baseline's comment
+  next to the model's for the same move.
+- Theme accent set to green (`.streamlit/config.toml`, also copied into the Docker image) so red
+  only means a false claim or a bad move. Checked by screenshots (light and dark theme, a black
+  move, compare mode with a tiny random checkpoint) and by AppTest tests.
