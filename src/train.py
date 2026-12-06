@@ -44,6 +44,14 @@ from src.inputs import build_source
 from src.utils import DEFAULT_CONFIG, REPO_ROOT, load_config
 
 # Settings that must not change when a run is resumed (the others, e.g. max_steps, may).
+NONFINITE_LIMIT = 20  # this many non-finite training losses in a row stop the run (fp16 not safe)
+NONFINITE_EXIT = 3    # exit code of such a stop (the Kaggle notebook then reruns in fp32)
+
+
+def stop_not_finite(message: str) -> None:
+    """Stop a run whose numbers overflowed, with its own exit code."""
+    print(f"NOT FINITE: {message}", flush=True)
+    raise SystemExit(NONFINITE_EXIT)
 MUST_MATCH_ON_RESUME = ["model", "data", "inputs", "max_source_tokens", "max_target_tokens", "batch_size",
                         "learning_rate", "weight_decay", "warmup_ratio", "epochs", "limit_train", "kind", "lora", "seed"]
 
@@ -116,8 +124,11 @@ def pick_device(name: str = "auto") -> torch.device:
 
 
 def autocast_dtype(precision: str, device: torch.device) -> torch.dtype | None:
-    """bf16 mixed precision on a CUDA GPU ("bf16", or "auto" if the GPU has native bf16), else
-    None = full fp32. fp16 is never used: T5 activations overflow in fp16."""
+    """bf16 mixed precision on a CUDA GPU ("bf16", or "auto" if the GPU has native bf16), fp16
+    when asked ("fp16": decoder-only models only, with loss scaling in the training loop), else
+    None = full fp32. T5 activations overflow in fp16, so seq2seq models never use it."""
+    if precision == "fp16":
+        return torch.float16 if device.type in ("cuda", "cpu") else None  # cpu: tests only
     if device.type != "cuda" or precision == "fp32":
         return None
     # including_emulation=False: torch's default also says yes on GPUs that only emulate bf16
@@ -239,7 +250,11 @@ def train(config: dict, model=None, tokenizer=None) -> Path:
         return run
     (run / "config.json").write_text(json.dumps(cfg, indent=1))  # the settings of the run (sweep table)
     device = pick_device(cfg["device"])
+    if cfg["precision"] == "fp16" and not is_causal(cfg):
+        raise SystemExit("fp16 is for the decoder-only model only: T5 activations overflow in fp16")
     dtype = autocast_dtype(cfg["precision"], device)
+    # fp16 needs loss scaling (small gradients underflow in fp16); off = plain fp32/bf16 steps
+    scaler = torch.amp.GradScaler(device.type, enabled=dtype == torch.float16)
     torch.manual_seed(seed)
 
     train_src, train_tgt = to_texts(load_rows("train", cfg, config), cfg)
@@ -263,6 +278,8 @@ def train(config: dict, model=None, tokenizer=None) -> Path:
         if changed:
             raise SystemExit(f"{run} was started with other settings ({changed}): use another run_name")
         optimizer.load_state_dict(saved["optimizer"])
+        if saved.get("scaler"):
+            scaler.load_state_dict(saved["scaler"])
         scheduler.load_state_dict(saved["scheduler"])
         torch.random.set_rng_state(saved["rng"])
         if torch.cuda.is_available() and saved.get("cuda_rng") is not None:
@@ -281,10 +298,12 @@ def train(config: dict, model=None, tokenizer=None) -> Path:
         save_checkpoint(run / "last", model, tokenizer, {
             "step": state["step"], "best_val_loss": state["best_val_loss"], "config": cfg,
             "optimizer": optimizer.state_dict(), "scheduler": scheduler.state_dict(),
+            "scaler": scaler.state_dict() if scaler.is_enabled() else None,
             "rng": torch.random.get_rng_state(),
             "cuda_rng": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None})
 
-    losses, started = [], time.time()
+    losses, started, bad_losses, bad_in_a_row = [], time.time(), 0, 0
+    logged_at = state["step"]
     limit = cfg.get("time_limit_hours")
     deadline = time.time() + 3600 * limit if limit else None  # e.g. Kaggle's 12-hour sessions
     while state["step"] < stop_at:
@@ -292,21 +311,35 @@ def train(config: dict, model=None, tokenizer=None) -> Path:
         rows = epoch_order(len(train_src), epoch, seed)[i * cfg["batch_size"]:(i + 1) * cfg["batch_size"]]
         batch = encode(tokenizer, [train_src[r] for r in rows], [train_tgt[r] for r in rows], cfg)
         loss = batch_loss(model, batch, device, dtype)
-        loss.backward()
+        scaler.scale(loss).backward()  # without fp16: plain backward
+        scaler.unscale_(optimizer)     # clip the true gradients
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-        optimizer.step()
+        scaler.step(optimizer)         # fp16: skipped when a gradient is inf/NaN (the scale is then lowered)
+        scaler.update()
         scheduler.step()
         optimizer.zero_grad()
         state["step"] += 1
-        losses.append(loss.item())
+        if math.isfinite(loss.item()):
+            losses.append(loss.item())
+            bad_in_a_row = 0
+        else:  # an overflow in the forward pass, not just in the gradients
+            bad_losses, bad_in_a_row = bad_losses + 1, bad_in_a_row + 1
+            if bad_in_a_row >= NONFINITE_LIMIT:
+                stop_not_finite(f"{bad_in_a_row} non-finite training losses in a row at step {state['step']:,} "
+                                f"({cfg['precision']}); rerun in fp32")
 
         step, last = state["step"], state["step"] == stop_at
         if step % 50 == 0 or step == 10 or last:  # step 10: an early sec_per_step
-            log({"step": step, "epoch": epoch, "train_loss": float(np.mean(losses)),
-                 "lr": scheduler.get_last_lr()[0], "sec_per_step": (time.time() - started) / len(losses)})
-            losses, started = [], time.time()
+            entry = {"step": step, "epoch": epoch, "train_loss": float(np.mean(losses)) if losses else float("nan"),
+                     "lr": scheduler.get_last_lr()[0], "sec_per_step": (time.time() - started) / (step - logged_at)}
+            if scaler.is_enabled():  # fp16 health: loss scale and non-finite losses so far
+                entry.update(loss_scale=scaler.get_scale(), nonfinite_losses=bad_losses)
+            log(entry)
+            losses, started, logged_at = [], time.time(), step
         if step % cfg["eval_every"] == 0 or last:
             val = validation_loss(model, tokenizer, val_src, val_tgt, cfg, device, dtype)
+            if not math.isfinite(val):
+                stop_not_finite(f"validation loss {val} at step {step:,} ({cfg['precision']}); rerun in fp32")
             improved = val < state["best_val_loss"]
             if improved:
                 state["best_val_loss"] = val
@@ -369,7 +402,7 @@ def main() -> None:
     parser.add_argument("--limit-train", type=int)
     parser.add_argument("--limit-val", type=int)
     parser.add_argument("--max-steps", type=int)
-    parser.add_argument("--precision", choices=["auto", "bf16", "fp32"])
+    parser.add_argument("--precision", choices=["auto", "bf16", "fp16", "fp32"], help="fp16: Qwen only")
     parser.add_argument("--time-limit-hours", type=float,
                         help="stop cleanly after this long (last/ saved; rerun to resume), e.g. for Kaggle sessions")
     args = parser.parse_args()

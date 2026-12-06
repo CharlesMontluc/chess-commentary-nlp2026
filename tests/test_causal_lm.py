@@ -82,3 +82,69 @@ def test_adapter_checkpoint_reloads_the_same_trainable_parameters(tokenizer, tmp
     after = [(n, p) for n, p in reloaded.named_parameters() if p.requires_grad]
     assert [n for n, _ in before] == [n for n, _ in after]
     assert all(torch.equal(a, b) for (_, a), (_, b) in zip(before, after))
+
+
+def _tiny_run_config(tmp_path, precision: str, max_steps: int) -> dict:
+    config = load_config()
+    config["training"] = {**CFG, "precision": precision, "device": "cpu", "batch_size": 2, "limit_train": 64,
+                          "limit_val": 4, "max_steps": max_steps, "eval_every": 1000, "save_every": 1000,
+                          "output_dir": str(tmp_path), "run_name": f"tiny_{precision}"}
+    return config
+
+
+@pytest.fixture
+def needs_data():
+    from src.utils import REPO_ROOT
+
+    if not (REPO_ROOT / "data" / "processed" / "truncate" / "train.parquet").exists():
+        pytest.skip("processed data not available")
+
+
+def test_fp16_training_scales_the_loss_and_saves_the_scaler(tokenizer, tmp_path, needs_data):
+    import json
+
+    from src.train import train
+
+    model = get_peft_model(tiny_qwen(tokenizer), LoraConfig(task_type="CAUSAL_LM", **QWEN["lora"]))
+    run = train(_tiny_run_config(tmp_path, "fp16", 12), model=model, tokenizer=tokenizer)
+    state = torch.load(run / "last" / "state.pt", weights_only=False)
+    assert state["scaler"] is not None and state["scaler"]["scale"] > 0
+    log = [json.loads(line) for line in (run / "log.jsonl").read_text().splitlines()]
+    first = log[0]
+    assert first["step"] == 10 and "loss_scale" in first and first["nonfinite_losses"] == 0
+    assert math.isfinite(first["train_loss"])
+    assert all(math.isfinite(e["val_loss"]) for e in log if "val_loss" in e)
+
+
+def test_non_finite_losses_stop_the_run_with_their_exit_code(tokenizer, tmp_path, needs_data, monkeypatch):
+    import src.train as train_module
+
+    real = train_module.batch_loss
+    monkeypatch.setattr(train_module, "batch_loss", lambda *a, **k: real(*a, **k) * float("nan"))
+    model = get_peft_model(tiny_qwen(tokenizer), LoraConfig(task_type="CAUSAL_LM", **QWEN["lora"]))
+    with pytest.raises(SystemExit) as stop:
+        train_module.train(_tiny_run_config(tmp_path, "fp16", 40), model=model, tokenizer=tokenizer)
+    assert stop.value.code == train_module.NONFINITE_EXIT
+
+
+def test_fp16_is_refused_for_t5(tmp_path, needs_data):
+    from src.train import train
+
+    config = load_config()
+    config["training"] = {**config["training"], "precision": "fp16", "device": "cpu", "output_dir": str(tmp_path)}
+    with pytest.raises(SystemExit, match="fp16"):
+        train(config, model=object(), tokenizer=object())
+
+
+def test_fp16_check_compares_the_two_precisions(tokenizer):
+    from src.fp16_check import compare_precisions, is_safe
+
+    model = get_peft_model(tiny_qwen(tokenizer), LoraConfig(task_type="CAUSAL_LM", **QWEN["lora"]))
+    sources = ["comment on this chess move | move: 2. Nf3", "comment on this chess move | move: 9... Qxf2#"] * 2
+    report = compare_precisions(model, tokenizer, sources, ["Develops.", "Mate!"] * 2, {**CFG, "batch_size": 2},
+                                torch.device("cpu"))
+    assert len(report["fp32_losses"]) == len(report["fp16_losses"]) == 2
+    assert report["finite"] and report["finite_grads"]
+    assert report["max_relative_difference"] < 0.05
+    assert all(p.grad is None or not p.grad.any() for p in model.parameters())  # gradients cleared
+    assert not is_safe({**report, "finite_grads": False}, 1.0) and not is_safe(report, -1.0)
