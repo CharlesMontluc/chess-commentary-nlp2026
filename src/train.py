@@ -116,11 +116,13 @@ def pick_device(name: str = "auto") -> torch.device:
 
 
 def autocast_dtype(precision: str, device: torch.device) -> torch.dtype | None:
-    """bf16 mixed precision on a CUDA GPU ("bf16", or "auto" if the GPU supports it), else
+    """bf16 mixed precision on a CUDA GPU ("bf16", or "auto" if the GPU has native bf16), else
     None = full fp32. fp16 is never used: T5 activations overflow in fp16."""
     if device.type != "cuda" or precision == "fp32":
         return None
-    if precision == "auto" and not torch.cuda.is_bf16_supported():  # e.g. Colab's T4
+    # including_emulation=False: torch's default also says yes on GPUs that only emulate bf16
+    # (T4, P100: slow); "auto" uses bf16 only where it is native (compute capability 8+: A100, L4)
+    if precision == "auto" and not torch.cuda.is_bf16_supported(including_emulation=False):
         return None
     return torch.bfloat16
 
@@ -283,6 +285,8 @@ def train(config: dict, model=None, tokenizer=None) -> Path:
             "cuda_rng": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None})
 
     losses, started = [], time.time()
+    limit = cfg.get("time_limit_hours")
+    deadline = time.time() + 3600 * limit if limit else None  # e.g. Kaggle's 12-hour sessions
     while state["step"] < stop_at:
         epoch, i = divmod(state["step"], steps_per_epoch)
         rows = epoch_order(len(train_src), epoch, seed)[i * cfg["batch_size"]:(i + 1) * cfg["batch_size"]]
@@ -297,7 +301,7 @@ def train(config: dict, model=None, tokenizer=None) -> Path:
         losses.append(loss.item())
 
         step, last = state["step"], state["step"] == stop_at
-        if step % 50 == 0 or last:
+        if step % 50 == 0 or step == 10 or last:  # step 10: an early sec_per_step
             log({"step": step, "epoch": epoch, "train_loss": float(np.mean(losses)),
                  "lr": scheduler.get_last_lr()[0], "sec_per_step": (time.time() - started) / len(losses)})
             losses, started = [], time.time()
@@ -310,6 +314,12 @@ def train(config: dict, model=None, tokenizer=None) -> Path:
             log({"step": step, "val_loss": val, "best_val_loss": state["best_val_loss"], "saved_best": improved})
         if step % cfg["save_every"] == 0 or last:
             checkpoint()
+        if deadline is not None and time.time() > deadline and not last:
+            if step % cfg["save_every"] != 0:
+                checkpoint()
+            print(f"time limit ({limit} h) reached at step {step:,} of {total_steps:,}: last/ saved, "
+                  "run again to resume", flush=True)
+            return run
     print(f"done: step {state['step']:,} of {total_steps:,}, best val loss {state['best_val_loss']:.4f}")
     if state["step"] == total_steps:  # finished: score best/ on the val sample, then free the Drive space
         best = load_model(run / "best", cfg, trainable=False)[0].to(device)
@@ -359,6 +369,9 @@ def main() -> None:
     parser.add_argument("--limit-train", type=int)
     parser.add_argument("--limit-val", type=int)
     parser.add_argument("--max-steps", type=int)
+    parser.add_argument("--precision", choices=["auto", "bf16", "fp32"])
+    parser.add_argument("--time-limit-hours", type=float,
+                        help="stop cleanly after this long (last/ saved; rerun to resume), e.g. for Kaggle sessions")
     args = parser.parse_args()
     config = load_config(args.config)
     if args.ablation:  # learning rate, epochs and the run's one change come from the `ablations` section
@@ -367,7 +380,8 @@ def main() -> None:
         config["training"] = {**config["training"], **config[args.section]}
     overrides = {"learning_rate": args.lr, "model": args.model, "run_name": args.run_name,
                  "output_dir": args.output_dir, "batch_size": args.batch_size, "device": args.device, "limit_train": args.limit_train,
-                 "limit_val": args.limit_val, "max_steps": args.max_steps}
+                 "limit_val": args.limit_val, "max_steps": args.max_steps, "precision": args.precision,
+                 "time_limit_hours": args.time_limit_hours}
     config["training"].update({k: v for k, v in overrides.items() if v is not None})
     train(config)
 

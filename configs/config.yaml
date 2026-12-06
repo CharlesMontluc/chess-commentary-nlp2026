@@ -79,7 +79,7 @@ training:                 # src/train.py (seq2seq fine-tuning, Flan-T5)
   eval_every: 1000        # steps between validation-loss evaluations (best/ is kept)
   save_every: 500         # steps between resume checkpoints (last/)
   device: auto            # auto = cuda, else mps, else cpu
-  precision: auto         # auto = bf16 on GPUs that support it, else fp32 (fp16 overflows in T5)
+  precision: auto         # auto = bf16 on GPUs with native bf16 (A100, L4), else fp32 (T4, P100; fp16 overflows in T5)
   sample_size: 500        # fixed validation rows generated and scored at the end of each run
   generation:             # decoding (passed to model.generate)
     num_beams: 1          # greedy
@@ -87,6 +87,7 @@ training:                 # src/train.py (seq2seq fine-tuning, Flan-T5)
   limit_train: null       # use only the first N training rows (smoke tests)
   limit_val: null
   max_steps: null         # stop after N steps (smoke tests)
+  time_limit_hours: null  # stop cleanly after this long, last/ saved (Kaggle: sessions end at 12 h)
   seed: null              # training seed (data order, dropout); null = the global seed. The val sample always uses the global seed
 
 ablations:                # python -m src.train --ablation <name> (notebooks/ablations_colab.ipynb)
