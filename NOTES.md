@@ -859,3 +859,37 @@ each) are about 13 GB at the peak, under Kaggle's 20 GB for /kaggle/working.
 - Theme accent set to green (`.streamlit/config.toml`, also copied into the Docker image) so red
   only means a false claim or a bad move. Checked by screenshots (light and dark theme, a black
   move, compare mode with a tiny random checkpoint) and by AppTest tests.
+
+## Kaggle run 1 failed: Qwen out of memory on a T4 (fix)
+`src.fp16_check` for Qwen ran out of GPU memory on a T4 (16 GB; "reserved by PyTorch but
+unallocated"), and the notebook stopped on the failed check. The likely cause is the output
+layer: 16 sequences x about 500 tokens x a 152k-word vocabulary is about 4.9 GB of logits in
+fp32, before the softmax and its gradient.
+- **Micro-batches with gradient accumulation** (`grad_accum_steps`): `batch_size` (16) stays the
+  batch of one optimizer step. It is cut into micro-batches whose losses are weighted by their
+  share of the step's target tokens, so the summed gradients equal those of one batch of 16
+  (tested on tiny T5 and Qwen models: same loss and gradients up to float rounding). Steps per
+  epoch, learning rate and schedule are unchanged; only the dropout masks and the float summation
+  order differ. In a 10-step CPU run (flan-t5-small) 2 x 8 and 1 x 16 gave validation losses of
+  4.578 and 4.579.
+  - Qwen: 4 x 4 with **gradient checkpointing** (activations recomputed in the backward pass:
+    less memory, about 30% slower, same gradients). Its fp32 fallback uses 2 x 8.
+  - Flan-T5-base ablations (fp32): 2 x 8. Batch 16 would probably fit (about 4 GB of weights,
+    gradients and Adam states plus a few GB of activations at 256/128 tokens), but this is not
+    measured on a T4, and an out-of-memory error costs a session.
+  - The final Flan-T5 (sweep run 1, Colab) was trained with 1 x 16; ablations are compared with
+    one another, at 2 x 8 each.
+  - `grad_accum_steps` is not one of the settings that must match on resume, so a run can be
+    resumed with smaller micro-batches. The validation loss uses batches of 2 micro-batches (the
+    token-weighted mean does not depend on it); generation batches are unchanged.
+- The fp16 check uses the training micro-batch and gradient checkpointing, and moves one batch to
+  the GPU at a time.
+- `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` is set in the notebook and by the job queue
+  for every job.
+- **Failures never stop the notebook:**
+  - A failed fp16 check (any exit code other than 0 or 3) is logged in `logs/fp16_check.log`,
+    and Qwen trains in fp32.
+  - An evaluation waits for its training jobs to *end* (`Job.after`), not to succeed. The
+    ablation evaluation then uses the runs that finished (`ablations_partial` if some failed). The
+    final evaluation uses the final Flan-T5 alone if Qwen failed (`test_results_flan`).
+  - The full reports are made in a later session, from cached predictions.
