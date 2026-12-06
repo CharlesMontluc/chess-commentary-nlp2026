@@ -719,8 +719,7 @@ error, not verification. On the 68 real claims the checker agrees 95.6% of the t
 - Limits: 15 claims per kind, so the rates are rough (0 errors in 15 still allows up to about
   20% at 95%). The sample is human and retrieval text: model comments may contain fewer
   hypotheticals, so their extraction error rate may differ.
-- **Which kinds go in the main factuality metric: to be decided** (proposal in the review, metric
-  unchanged for now).
+- Which kinds go in the main factuality metric: decided after this review (next section).
 
 ## Reduced plan, final version (replaces the flan-t5-small ablations just above)
 Same as the reduced plan above (final Flan-T5 = sweep run 1, no more sweep runs because of the
@@ -784,3 +783,61 @@ each) are about 13 GB at the peak, under Kaggle's 20 GB for /kaggle/working.
   tokens, batch 16); the run's own config.json and val_metrics stay on Drive. Rehearsed locally
   on a copy of this layout (with the Hub flan-t5-base standing in for run 1): files found, the
   ablation output skipped, predictions generated and cached under `flan-t5-base_lr3e-05`.
+
+## Factuality metric, empty comments, demo (after the hand-label review)
+
+### Factuality metric (decision)
+- **Main metric** (claim precision, false-claim rate, claim coverage): **move_quality and
+  notation** claims only. Evidence (hand labels above): 0% extraction errors and 100% agreement
+  on 15 + 15 claims.
+- **check, mate, material: "claims verified true"** (`verified_true`, and `verified_<kind>` per
+  kind): share of comments with at least one claim of these kinds that the checker verified as
+  true. They are not counted as false claims. Evidence: when the checker says "correct" it was
+  right 18/18 times on real claims of these kinds, but its "incorrect" verdicts on these kinds were almost never real false
+  claims (51% of the labelled words were not claims: hypotheticals, variations, negations,
+  another move).
+- **fork and pin:** reported separately (precision and coverage), as planned. Their extraction
+  error rate (43%) is also high, so their precision is a lower bound.
+- **Small sample:** 15 claims per kind. "100%" on 15 claims is compatible with an error rate up
+  to about 20% (95%, rule of three). The verified-only rule rests on 21 real claims and 22
+  non-claims of these three kinds. The labelled text is human and retrieved comments, not model output: model comments
+  may have fewer hypotheticals, so the verified-only rule may undercount their real false claims
+  of these kinds. The rule is fixed now, before any model result on the test set.
+- Effect on the baselines (rerun, `results/baselines.md`): BLEU, chrF, ROUGE-L, BERTScore
+  unchanged. Human claim precision 65.2 -> 73.5%, false-claim rate 22.3 -> 11.4%, coverage
+  47.9 -> 33.6%; retrieval 34.6 -> 36.7%, 34.3 -> 24.6%, 46.7 -> 35.3%; template 100% / 0%,
+  coverage 66.9 -> 49.1%. Verified true: human 10.8%, template 27.5%, retrieval 5.8%.
+- `results/checker_accuracy.md` now groups the kinds the same way (main / verified / separate).
+- The sweep table (`src.sweep`) reads the same score functions: val-sample scores logged by runs
+  trained before this change keep the old definition until rescored (`python -m src.sweep
+  --rescore`).
+
+### Empty generated comments
+- BERTScore is **0** for an empty hypothesis (or reference) instead of the library's own value
+  (and instead of a crash under transformers 5); non-empty pairs are scored as before.
+- **`empty_rate`**: share of empty comments, reported for every system (0 for the baselines).
+- My note in the hand labels that quoted a retrieved comment was paraphrased
+  ("comment from another game (the tactic it describes is not on this board)"), so no dataset
+  text is committed.
+
+### Task 4: demo (`app.py`, `src/demo.py`, `Dockerfile`)
+- One move at a time: FEN (or one of 5 example positions built for the demo, not taken from the
+  dataset) + a SAN move. Errors for an empty or invalid FEN, an impossible position, a finished
+  game, an illegal move (with the legal moves listed), an ambiguous or unreadable SAN.
+- Same features as the dataset (`move_features`: Stockfish depth 14, clip +/-1000, 4-ply line);
+  the model input is built by the same code as in training, from the run's own `config.json`
+  (inputs on/off). Concepts are empty: the dataset concepts come from the human comment, which a
+  new move does not have.
+- Shows both boards, the comment, generation time (ms), Stockfish time, model name, parameters
+  and size on disk, the features, the model input, and the checker's verdict per claim with how
+  it is reported (main metric / counted only if verified true / separate).
+- Model: a checkpoint folder (`--checkpoint`, `DEMO_CHECKPOINT` or the sidebar), else the template
+  baseline (also used if the checkpoint fails to load). **CPU only**; `DEMO_DEVICE=cuda` for an
+  NVIDIA GPU; `mps` is refused, so flan-t5-base and Qwen are never put on the Mac GPU. Tested
+  locally with a tiny random T5 on the CPU and the template only (`tests/test_demo.py`, incl. a
+  Streamlit AppTest run of the page).
+- Docker: python:3.13-slim, Stockfish from Debian (a different version from the Stockfish 19 used
+  for the dataset features, so a few evaluations may differ slightly), CPU PyTorch; the
+  checkpoint is mounted, not copied into the image. **The image was not built here** (no Docker
+  daemon running): the demo tests were run with the packages the image leaves out blocked, to
+  check the app does not need them.
