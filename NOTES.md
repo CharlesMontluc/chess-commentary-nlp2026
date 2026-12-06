@@ -601,3 +601,78 @@ test 15,405 / 12,561. Concepts: 64.1% of rows empty, 1,993 rows with 2-5 concept
   epochs. The final model's learning rate was never tuned at its own budget, and a 1-epoch
   comparison may not rank learning rates as a 3-epoch one would (a higher learning rate often
   helps more when there are fewer steps).
+
+## Reduced plan (Kaggle, little time left), replaces the ablation setup above
+The 1-epoch flan-t5-base ablations (task 3 setup, `full_lr1e-4` included) are not run. Plan:
+1. **Final Flan-T5 = sweep run 1** (flan-t5-base, learning rate 3e-5, 3 epochs, best validation
+   loss 2.9433), already trained. No more sweep runs (compute limit, logged above).
+2. **Qwen2.5-0.5B + LoRA: 1 epoch** (was 3), in **fp16 mixed precision if numerically safe**.
+   * The T4 has no native bf16. fp16 needs loss scaling: added to the training loop
+     (`torch.amp.GradScaler`; off for fp32/bf16, where the Flan-T5 path is checked bit-identical).
+     fp16 is refused for T5, whose activations overflow in fp16.
+   * Safety check before training (`python -m src.fp16_check`): on 4 validation batches, the fp16
+     loss must be finite and within 1% of the fp32 loss, and an fp16 backward pass with loss
+     scaling must give finite gradients; else Qwen trains in fp32.
+   * During training: the loss scale and the count of non-finite losses are logged; 20
+     non-finite training losses in a row, or a non-finite validation loss, stop the run with
+     exit code 3, and the notebook reruns it in fp32 (`..._fp32`). Skipped steps with
+     non-finite *gradients* are normal for fp16 (the scaler lowers its scale) and are not errors.
+   * Generation of a run uses the run's own precision (Qwen in fp16 if trained in fp16).
+3. **Ablations on flan-t5-small**, 1 epoch, learning rate 3e-4 (the usual value for t5-small with
+   AdamW, not tuned), fp32, 4 runs: `full`, `no_engine`, `no_concepts`, `raw_data`
+   (`small-1ep_<name>`). Two at a time, one per T4. Evaluated on a **fixed random 3,000-row subset
+   of the clean test split** (global seed; `--test-subset`), with paired bootstrap tests of each
+   ablation against `small-1ep_full` (`--reference`).
+4. **Decoding ablation** on the final Flan-T5, no training: greedy (as everywhere else), beam
+   search with 4 beams, nucleus sampling (top-p 0.9, top-k off, temperature 1, seeded with the
+   global seed), all at most 128 new tokens, on the same 3,000 rows, paired tests against greedy
+   (`--decodings`, presets in `evaluation.decodings`).
+5. **Final models** (Flan-T5 run 1, Qwen) on the full clean test split (12,561 rows) with the
+   baselines and paired tests against them (as decided before).
+
+**Limitations for the report:**
+- The final Flan-T5's learning rate (3e-5) was not selected: it is the only finished sweep run.
+- Flan-T5 (3 epochs) and Qwen (1 epoch) have different training budgets, so their comparison
+  mixes model and budget (and learning rate, and fp16 for Qwen if used).
+- The ablations use flan-t5-small, not the reported model, for 1 epoch at an untuned learning
+  rate: they show the effect of each factor on a small model trained briefly; it may differ for
+  flan-t5-base after 3 epochs.
+- One seed per ablation: the paired tests cover the variation of the test rows, not of
+  training (a second seed would show it; dropped). Differences close to zero are not interpreted.
+- The ablations and the decoding comparison use 3,000 test rows, so their intervals are wider
+  than on the full test split. Distinct-n is only compared within the same rows.
+- Not run: drop vs truncate training data, a learning-rate comparison, decoding variants for Qwen.
+
+**BERTScore of empty texts (found while testing the decoding ablation):** sampling can produce
+an empty comment (the model ends at once). bert_score's own rule gives it a raw score of 0
+("Empty candidate sentence detected; setting raw BERTscores to 0"), but its code path for empty
+texts fails under transformers 5. `bertscore_f1` now applies that rule itself: raw 0, rescaled
+like the others, (0 - b) / (1 - b) = -4.9 for roberta-large. Non-empty texts get exactly the
+same scores as before (checked). **To decide:** -4.9 is far below the usual range (about -0.5 to
+1), so a few empty comments pull the mean down a lot; it is the library's rule, but reporting the
+number of empty comments next to BERTScore would make that visible.
+
+**Kaggle notebook (`notebooks/kaggle_train.ipynb`):** one session runs a queue over the two T4s:
+Qwen on one GPU, the small ablations on the other, then each evaluation as soon as its models are
+finished (one evaluation at a time, since they share caches; only with enough session time left:
+1 h, 1.5 h for the full test). Training stops by itself after 11 h with `last/` saved, so the
+version ends normally and its output is kept; the next version, with that output attached as an
+input, restores the runs (`src/kaggle_runs.py`) and resumes. Checked on CPU with flan-t5-small: a
+run stopped by the time limit, restored from the "previous output" and resumed ends with the same
+best/ as a run without interruption. The repository and data live in /tmp, so the output holds
+only runs, results and logs. Also fixed: `precision: auto` used emulated bf16 on GPUs without native bf16
+(torch's `is_bf16_supported()` says yes on a T4), now fp32 there.
+
+**Estimated GPU time on a T4** (not measured; read `sec_per_step` in the logs early and correct):
+
+| job | steps or rows | estimate |
+|---|---|---:|
+| Qwen, 1 epoch, fp16 (fp32) | 3,386 steps at about 1-1.5 s (2-3 s) + validation | 1.2-1.7 h (2.2-3.3 h) |
+| 4 flan-t5-small runs, 1 epoch | 3,386 x 3 + 4,287 steps at about 0.4-0.7 s + validation | 1.7-2.8 h on one GPU |
+| ablation evaluation | 4 models x 3,000 rows | 0.3-0.5 h |
+| decoding evaluation | 3 decodings x 3,000 rows (beam search the slowest) | 0.4-0.6 h |
+| final evaluation | 2 models x 12,561 rows + BERTScore + bootstrap | 1-1.5 h |
+
+Kaggle counts session time, whichever number of GPUs is busy. With Qwen and the small runs side
+by side, then the evaluations: one session of about 4.5-6 h, plus about 15 min of setup (clone,
+install, data, tests, downloads), well inside the 30 h weekly quota.

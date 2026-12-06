@@ -113,7 +113,8 @@ python -m src.annotations export     # hand labels of the factuality checker, wi
 ```
 
 Training on Colab: `notebooks/train_colab.ipynb` (checkpoints on Google Drive, resumes after
-a disconnect). Every evaluation uses the drop-mode clean test split (12,561 rows) with bootstrap
+a disconnect); the final Flan-T5 was trained there. Qwen, the ablations and the GPU evaluations run on
+Kaggle: `notebooks/kaggle_train.ipynb` (step-by-step instructions in its first cell). Every evaluation uses the drop-mode clean test split (12,561 rows) with bootstrap
 95% intervals, the seen/unseen and move <= 10 / > 10 breakdowns, and paired bootstrap tests
 of every model against each baseline. Model predictions use greedy decoding, at most 128 new
 tokens, and are cached in `results/predictions/` (git-ignored).
