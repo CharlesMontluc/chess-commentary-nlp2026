@@ -22,7 +22,7 @@ from src.baselines.retrieval import RetrievalBaseline
 from src.baselines.template import generate as template_generate
 from src.data import load_examples, load_features, load_test_set
 from src.inputs import build_source
-from src.factuality import ALL_KINDS, CORE_KINDS, claim_counts, extract_claims
+from src.factuality import ALL_KINDS, MAIN_KINDS, SEPARATE_KINDS, VERIFIED_KINDS, claim_counts, extract_claims
 from src.metrics import (
     ScoreFn,
     bertscore_f1,
@@ -40,8 +40,8 @@ from src.utils import DEFAULT_CONFIG, REPO_ROOT, load_config
 
 HUMAN = "human"  # the reference comments, evaluated for factuality only
 TEXT_METRICS = ["bleu", "chrf", "rouge_l", "bertscore"]
-FACT_METRICS = ["claim_precision", "false_claim_rate", "claim_coverage", "copy_rate"]
-OTHER_METRICS = ["length", "distinct_1", "distinct_2"]
+FACT_METRICS = ["claim_precision", "false_claim_rate", "claim_coverage", "verified_true", "copy_rate"]
+OTHER_METRICS = ["length", "empty_rate", "distinct_1", "distinct_2"]
 
 
 # ---------------------------------------------------------------------------
@@ -72,13 +72,18 @@ def claims_table(texts: list[str], test: pd.DataFrame, thresholds: dict) -> tupl
 def score_functions(texts: list[str], refs: list[str], claims: pd.DataFrame,
                     bertscore: np.ndarray | None, sources: list[str] | None = None) -> dict[str, ScoreFn]:
     """Every metric of one system as a function of row indices. `sources`: the input text
-    of each row, for the copy rate (left out when not given)."""
-    false = (claims["n_core"] - claims["ok_core"]) > 0
+    of each row, for the copy rate (left out when not given).
+
+    Main metric (claim precision, false-claim rate, coverage) on MAIN_KINDS; verified_true =
+    share of comments with at least one check / mate / material claim verified true."""
+    false = (claims["n_main"] - claims["ok_main"]) > 0
     fns: dict[str, ScoreFn] = {
-        "claim_precision": ratio_fn(claims["ok_core"], claims["n_core"]),
+        "claim_precision": ratio_fn(claims["ok_main"], claims["n_main"]),
         "false_claim_rate": mean_fn(false),
-        "claim_coverage": mean_fn(claims["n_core"] > 0),
+        "claim_coverage": mean_fn(claims["n_main"] > 0),
+        "verified_true": mean_fn(claims["ok_verified"] > 0),
         "length": mean_fn([len(t.split()) for t in texts]),
+        "empty_rate": mean_fn([not t.strip() for t in texts]),
         "distinct_1": distinct_fn(texts, 1),
         "distinct_2": distinct_fn(texts, 2),
     }
@@ -87,6 +92,7 @@ def score_functions(texts: list[str], refs: list[str], claims: pd.DataFrame,
     for kind in ALL_KINDS:
         fns[f"precision_{kind}"] = ratio_fn(claims[f"ok_{kind}"], claims[f"n_{kind}"])
         fns[f"coverage_{kind}"] = mean_fn(claims[f"n_{kind}"] > 0)
+        fns[f"verified_{kind}"] = mean_fn(claims[f"ok_{kind}"] > 0)
     if refs is not None:  # text metrics need a reference (not for the human comments themselves)
         fns["bleu"] = bleu_fn(texts, refs)
         fns["chrf"] = chrf_fn(texts, refs)
@@ -226,9 +232,9 @@ def _fmt(ci: list | tuple, scale: float = 1.0) -> str:
 
 def markdown_report(results: dict, systems: list[str], extra: str = "") -> str:
     """Human-readable tables (percentages for 0-1 metrics)."""
-    pct = {"rouge_l", "bertscore", "claim_precision", "false_claim_rate", "claim_coverage", "copy_rate",
-           "distinct_1", "distinct_2"}
-    scale = lambda m: 100.0 if m in pct or m.startswith(("precision_", "coverage_")) else 1.0
+    pct = {"rouge_l", "bertscore", "claim_precision", "false_claim_rate", "claim_coverage", "verified_true",
+           "copy_rate", "empty_rate", "distinct_1", "distinct_2"}
+    scale = lambda m: 100.0 if m in pct or m.startswith(("precision_", "coverage_", "verified_")) else 1.0
     s = results["scores"]
     lines = ["# Results", "", f"Test set: drop-mode clean test, {results['subset_sizes']['all']:,} rows. "
              "Values: point estimate [95% bootstrap CI]. 0-1 metrics shown as %.", ""]
@@ -250,12 +256,19 @@ def markdown_report(results: dict, systems: list[str], extra: str = "") -> str:
             lines.append(f"| {system} | " + " | ".join(
                 _fmt(s[system][k][metric], scale(metric)) for k in results["subset_sizes"]) + " |")
         lines.append("")
-    table("Factuality per claim kind: precision (% of claims correct)", [f"precision_{k}" for k in ALL_KINDS],
-          "all", [HUMAN] + systems)
-    table("Factuality per claim kind: coverage (% of comments with such a claim)",
-          [f"coverage_{k}" for k in ALL_KINDS], "all", [HUMAN] + systems)
-    lines.append("Core claims (main metric): " + ", ".join(CORE_KINDS) + ". Fork and pin are reported separately.")
-    lines.append("")
+    table("Main factuality kinds: precision (% of claims correct) and coverage (% of comments with such a claim)",
+          [f"{m}_{k}" for k in MAIN_KINDS for m in ("precision", "coverage")], "all", [HUMAN] + systems)
+    table("Claims verified true (% of comments with at least one claim of the kind the checker verified as true)",
+          [f"verified_{k}" for k in VERIFIED_KINDS] + ["verified_true"], "all", [HUMAN] + systems)
+    table("Fork and pin (reported separately): precision and coverage",
+          [f"{m}_{k}" for k in SEPARATE_KINDS for m in ("precision", "coverage")], "all", [HUMAN] + systems)
+    lines.extend([
+        "Main metric (claim precision, false-claim rate, claim coverage): " + ", ".join(MAIN_KINDS) + " claims. "
+        "Check, mate and material claims count only when verified true: on 105 hand-labelled claims the "
+        "checker's 'correct' verdicts were always right, but most of its 'incorrect' verdicts on these kinds "
+        "were words that are not claims about the move (hypotheticals, variations, negations). Fork and pin are "
+        "reported separately. Hand-label sample: 15 claims per kind (results/checker_accuracy.md).",
+        "", "empty_rate: share of empty comments (their BERTScore is set to 0).", ""])
     for name, by_subset in results["paired"].items():
         lines.extend([f"## Paired bootstrap: {name} (difference A - B [95% CI], p-value)", "",
                       "| metric | " + " | ".join(by_subset) + " |", "|---|" + "---:|" * len(by_subset)])

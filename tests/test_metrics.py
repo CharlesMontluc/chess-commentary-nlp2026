@@ -98,3 +98,23 @@ def test_empty_pairs_flags_blank_hypotheses_or_references():
     from src.metrics import empty_pairs
 
     assert empty_pairs(["a", "", "  ", "b"], ["x", "y", "z", " "]).tolist() == [False, True, True, True]
+
+
+def test_main_metric_verified_true_and_empty_rate():
+    import numpy as np
+    import pandas as pd
+
+    from src.evaluate import score_functions
+    from src.factuality import ALL_KINDS
+
+    zeros = {f"{p}_{k}": 0 for k in ALL_KINDS for p in ("n", "ok")}
+    claims = pd.DataFrame([
+        {**zeros, "n_main": 2, "ok_main": 1, "ok_verified": 0},  # a false main claim
+        {**zeros, "n_main": 0, "ok_main": 0, "ok_verified": 1, "n_check": 1, "ok_check": 1},  # a verified check
+        {**zeros, "n_main": 0, "ok_main": 0, "ok_verified": 0},  # empty comment
+    ])
+    fns = score_functions(["Good move, Nf3.", "Check!", " "], None, claims, None)
+    rows = np.arange(3)
+    assert fns["claim_precision"](rows) == 0.5 and fns["false_claim_rate"](rows) == 1 / 3
+    assert fns["claim_coverage"](rows) == 1 / 3 and fns["verified_true"](rows) == 1 / 3
+    assert fns["verified_check"](rows) == 1 / 3 and fns["empty_rate"](rows) == 1 / 3

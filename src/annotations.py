@@ -25,7 +25,7 @@ import pandas as pd
 
 from src.engine_features import KEY
 from src.evaluate import HUMAN, add_claim_context, predict_baselines
-from src.factuality import ALL_KINDS, CORE_KINDS, Claim, extract_claims
+from src.factuality import ALL_KINDS, MAIN_KINDS, SEPARATE_KINDS, VERIFIED_KINDS, Claim, extract_claims
 from src.data import load_test_set
 from src.utils import DEFAULT_CONFIG, REPO_ROOT, load_config
 
@@ -102,7 +102,10 @@ def checker_accuracy(sheet: pd.DataFrame) -> pd.DataFrame:
     sheet = sheet[sheet["your_label"].str.strip() != ""].copy()
     says_correct = sheet["checker_says_correct"].astype(str).str.lower() == "true"
     groups = {kind: sheet["kind"] == kind for kind in ALL_KINDS}
-    groups["core"], groups["all"] = sheet["kind"].isin(CORE_KINDS), sheet["kind"].notna()
+    groups["main (move_quality, notation)"] = sheet["kind"].isin(MAIN_KINDS)
+    groups["verified (check, mate, material)"] = sheet["kind"].isin(VERIFIED_KINDS)
+    groups["separate (fork, pin)"] = sheet["kind"].isin(SEPARATE_KINDS)
+    groups["all"] = sheet["kind"].notna()
     rate = lambda a, b: round(100 * a / b, 1) if b else float("nan")
     table = []
     for name, rows in groups.items():

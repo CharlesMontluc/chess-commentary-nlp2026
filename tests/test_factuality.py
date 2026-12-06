@@ -54,8 +54,11 @@ def test_mate_and_pin_claims_without_any_mate_or_pin() -> None:
 def test_claim_counts() -> None:
     claims = extract_claims("Good move, wins a pawn. A pin.", BLUNDER_FEN, "d1g4", BLUNDER, THRESHOLDS)
     counts = claim_counts(claims)
-    assert (counts["n_core"], counts["ok_core"]) == (2, 0)
+    assert (counts["n_main"], counts["ok_main"]) == (1, 0)  # "Good move": the main metric (move quality, notation)
+    assert (counts["n_material"], counts["ok_material"], counts["ok_verified"]) == (1, 0, 0)  # not main: only verified
     assert (counts["n_pin"], counts["ok_pin"]) == (1, 0)
+    true_material = claim_counts(extract_claims("Black wins the queen.", BLUNDER_FEN, "d1g4", BLUNDER, THRESHOLDS))
+    assert (true_material["n_main"], true_material["ok_verified"]) == (0, 1)
 
 
 def test_missing_values_as_nan_like_after_parquet() -> None:

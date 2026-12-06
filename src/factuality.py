@@ -25,9 +25,16 @@ import chess
 
 from src.engine_features import PIECE_NAMES, PIECE_VALUES, find_pins, fork_targets
 
-CORE_KINDS = ("move_quality", "check", "mate", "material", "notation")
+# How each kind is reported (decision after the hand labels, NOTES.md):
+# * MAIN_KINDS: the main metric (claim precision, false-claim rate): 0% extraction errors and
+#   100% agreement on the hand-labelled sample;
+# * VERIFIED_KINDS: only "claims verified true" (the checker's "correct" verdicts were always
+#   right, its "incorrect" ones were mostly extraction errors: hypotheticals, variations, ...);
+# * SEPARATE_KINDS: precision and coverage, reported apart (as planned from the start).
+MAIN_KINDS = ("move_quality", "notation")
+VERIFIED_KINDS = ("check", "mate", "material")
 SEPARATE_KINDS = ("fork", "pin")
-ALL_KINDS = CORE_KINDS + SEPARATE_KINDS
+ALL_KINDS = MAIN_KINDS + VERIFIED_KINDS + SEPARATE_KINDS
 
 
 @dataclass
@@ -255,6 +262,7 @@ def claim_counts(claims: list[Claim]) -> dict[str, int]:
         of_kind = [c for c in claims if c.kind == kind]
         counts[f"n_{kind}"] = len(of_kind)
         counts[f"ok_{kind}"] = sum(c.correct for c in of_kind)
-    counts["n_core"] = sum(counts[f"n_{k}"] for k in CORE_KINDS)
-    counts["ok_core"] = sum(counts[f"ok_{k}"] for k in CORE_KINDS)
+    counts["n_main"] = sum(counts[f"n_{k}"] for k in MAIN_KINDS)
+    counts["ok_main"] = sum(counts[f"ok_{k}"] for k in MAIN_KINDS)
+    counts["ok_verified"] = sum(counts[f"ok_{k}"] for k in VERIFIED_KINDS)
     return counts
