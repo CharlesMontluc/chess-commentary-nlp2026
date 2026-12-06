@@ -52,6 +52,11 @@ evaluation:               # src/evaluate.py
   bertscore_model: roberta-large
   results_dir: results
   labels_per_kind: 15     # claims per claim kind in the hand-labelling sample
+  test_subset: 3000       # fixed random test rows (global seed) for the ablations (--test-subset)
+  decodings:              # decoding ablation (--decodings): model.generate settings, max 128 new tokens each
+    greedy: {num_beams: 1, max_new_tokens: 128}                       # = training.generation
+    beam4: {num_beams: 4, max_new_tokens: 128}
+    top_p0.9: {do_sample: true, top_p: 0.9, top_k: 0, max_new_tokens: 128}  # nucleus sampling (top_k 0 = off), seeded
 
 annotations:              # hand labels of the factuality checker (src/annotations.py)
   sample: data/annotations/factuality_sample.csv   # full sheet with comments: git-ignored

@@ -28,3 +28,30 @@ def test_run_settings_use_the_run_inputs_and_the_current_decoding(tmp_path):
 def test_run_settings_fall_back_to_the_current_config(tmp_path):
     (tmp_path / "best").mkdir()
     assert run_settings(tmp_path / "best", CONFIG)["inputs"] == CONFIG["training"]["inputs"]
+
+
+def test_test_subset_is_fixed_and_in_test_order():
+    import pandas as pd
+
+    from src.evaluate import test_subset
+
+    test = pd.DataFrame({"i": range(100)})
+    a, b = test_subset(test, 30, 42), test_subset(test, 30, 42)
+    assert a.equals(b) and len(a) == 30 and a["i"].is_monotonic_increasing and a["i"].is_unique
+    assert not a.equals(test_subset(test, 30, 43))
+    assert len(test_subset(test, 500, 42)) == 100
+
+
+def test_run_settings_take_another_decoding(tmp_path):
+    import json
+
+    from src.predict import run_settings
+    from src.utils import load_config
+
+    config = load_config()
+    (tmp_path / "config.json").write_text(json.dumps({"inputs": {"engine_features": True}, "precision": "fp16"}))
+    beam = config["evaluation"]["decodings"]["beam4"]
+    settings = run_settings(tmp_path / "best", config, beam)
+    assert settings["generation"] == beam and settings["precision"] == "fp16"
+    assert run_settings(tmp_path / "best", config)["generation"] == config["training"]["generation"]
+    assert config["evaluation"]["decodings"]["greedy"] == config["training"]["generation"]

@@ -148,3 +148,12 @@ def test_fp16_check_compares_the_two_precisions(tokenizer):
     assert report["max_relative_difference"] < 0.05
     assert all(p.grad is None or not p.grad.any() for p in model.parameters())  # gradients cleared
     assert not is_safe({**report, "finite_grads": False}, 1.0) and not is_safe(report, -1.0)
+
+
+def test_generation_accepts_a_sampling_decoding(tokenizer):
+    model = tiny_qwen(tokenizer)
+    cfg = {**CFG, "generation": {"do_sample": True, "top_p": 0.9, "top_k": 0, "max_new_tokens": 4}}
+    torch.manual_seed(0)
+    first = generate_causal(model, tokenizer, ["comment on this chess move"], cfg, torch.device("cpu"), None)
+    torch.manual_seed(0)
+    assert generate_causal(model, tokenizer, ["comment on this chess move"], cfg, torch.device("cpu"), None) == first

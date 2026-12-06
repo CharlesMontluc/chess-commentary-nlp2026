@@ -66,7 +66,7 @@ def generate_causal(model, tokenizer, sources: list[str], cfg: dict, device: tor
                     dtype: torch.dtype | None) -> list[str]:
     """Greedy answers to the prompts (left padding), decoded without the prompt."""
     model.eval()
-    settings = GenerationConfig(**cfg["generation"], do_sample=False, pad_token_id=tokenizer.pad_token_id,
+    settings = GenerationConfig(**{"do_sample": False, **cfg["generation"]}, pad_token_id=tokenizer.pad_token_id,
                                 eos_token_id=[tokenizer.eos_token_id, tokenizer.pad_token_id])
     comments, size = [], 2 * cfg["batch_size"]
     for start in range(0, len(sources), size):

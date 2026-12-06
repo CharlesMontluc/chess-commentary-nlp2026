@@ -25,15 +25,15 @@ def system_name(checkpoint: Path) -> str:
     return checkpoint.parent.name if checkpoint.name == "best" else checkpoint.name
 
 
-def run_settings(checkpoint: Path, config: dict) -> dict:
-    """The training settings of the run (inputs, token limits, batch size), with the
-    decoding settings of the current config. Runs without a config.json (none from
-    src/train.py) fall back to the current training config."""
+def run_settings(checkpoint: Path, config: dict, generation: dict | None = None) -> dict:
+    """The training settings of the run (inputs, token limits, batch size, precision), with
+    the decoding settings of the current config (or `generation`, for the decoding ablation).
+    Runs without a config.json (none from src/train.py) fall back to the current training config."""
     path = checkpoint.parent / "config.json"
     settings = json.loads(path.read_text()) if path.exists() else dict(config["training"])
     if not path.exists():
         print(f"warning: {path} not found, using the input settings of the current config")
-    return {**settings, "generation": config["training"]["generation"]}
+    return {**settings, "generation": generation or config["training"]["generation"]}
 
 
 def _fingerprint(checkpoint: Path, settings: dict, test: pd.DataFrame) -> dict:
@@ -43,14 +43,16 @@ def _fingerprint(checkpoint: Path, settings: dict, test: pd.DataFrame) -> dict:
     return {"checkpoint": str(checkpoint.resolve()),
             "weights": [[w.name, w.stat().st_size, w.stat().st_mtime] for w in weights],
             "inputs": settings["inputs"], "max_source_tokens": settings["max_source_tokens"],
-            "generation": settings["generation"], "n_rows": len(test),
+            "generation": settings["generation"], "precision": settings.get("precision", "auto"), "n_rows": len(test),
             "first_key": list(map(str, test.iloc[0][KEY])), "last_key": list(map(str, test.iloc[-1][KEY]))}
 
 
-def predict_checkpoint(checkpoint: Path, test: pd.DataFrame, config: dict, cache_dir: Path) -> list[str]:
-    """Generated comments of a checkpoint for every test row (cached)."""
-    settings = run_settings(checkpoint, config)
-    name = system_name(checkpoint)
+def predict_checkpoint(checkpoint: Path, test: pd.DataFrame, config: dict, cache_dir: Path,
+                       generation: dict | None = None, name: str | None = None) -> list[str]:
+    """Generated comments of a checkpoint for every test row (cached). `generation`/`name`:
+    another decoding and the system name it is cached under (decoding ablation)."""
+    settings = run_settings(checkpoint, config, generation)
+    name = name or system_name(checkpoint)
     cache, meta_path = cache_dir / f"{name}.generations.parquet", cache_dir / f"{name}.generations.json"
     fingerprint = _fingerprint(checkpoint, settings, test)
     if cache.exists() and meta_path.exists() and json.loads(meta_path.read_text()) == fingerprint:
@@ -58,11 +60,13 @@ def predict_checkpoint(checkpoint: Path, test: pd.DataFrame, config: dict, cache
         return pd.read_parquet(cache)["prediction"].tolist()
 
     device = pick_device("auto")  # whatever the run was trained on
-    dtype = autocast_dtype("auto", device)
+    dtype = autocast_dtype(settings.get("precision", "auto"), device)  # fp16 only for a run trained in fp16 (Qwen)
     model, tokenizer = load_model(checkpoint, settings, trainable=False)
     model.to(device)
     sources, _ = to_texts(test, settings)
-    print(f"{name}: generating {len(sources):,} comments on {device} ...")
+    print(f"{name}: generating {len(sources):,} comments on {device} {dtype or 'fp32'} ...")
+    if settings["generation"].get("do_sample"):
+        torch.manual_seed(config["seed"])  # sampling: the same draws on a rerun (same hardware)
     predictions = generate_comments(model, tokenizer, sources, settings, device, dtype)
     del model
     if device.type == "cuda":

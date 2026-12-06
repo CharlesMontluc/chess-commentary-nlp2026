@@ -164,6 +164,12 @@ def add_claim_context(sample: pd.DataFrame, test: pd.DataFrame, texts_by_system:
 # ---------------------------------------------------------------------------
 
 
+def test_subset(test: pd.DataFrame, n: int, seed: int) -> pd.DataFrame:
+    """A fixed random subset of n test rows (in test order), the same for every run with this seed."""
+    rows = np.sort(np.random.default_rng(seed).choice(len(test), min(n, len(test)), replace=False))
+    return test.iloc[rows].reset_index(drop=True)
+
+
 def predictions_dir(config: dict) -> Path:
     """Where predictions and per-row BERTScore are cached (git-ignored)."""
     return REPO_ROOT / config["evaluation"]["results_dir"] / config["evaluation"].get("predictions_subdir", "predictions")
@@ -279,6 +285,12 @@ def main() -> None:
     parser.add_argument("--checkpoints", nargs="*", default=[], type=Path, help="best/ folders of training runs")
     parser.add_argument("--name", help="report name (default: baselines, or test_results with checkpoints)")
     parser.add_argument("--limit-test", type=int, help="only the first N test rows (quick check)")
+    parser.add_argument("--test-subset", type=int, nargs="?", const=-1,
+                        help="a fixed random subset of N test rows (default N: evaluation.test_subset), for ablations")
+    parser.add_argument("--decodings", nargs="+", help="decoding ablation: names in evaluation.decodings; "
+                                                         "every checkpoint is run with each, as <run>[<name>]")
+    parser.add_argument("--reference", help="paired tests of every model against this system "
+                                            "(default: every model against each baseline)")
     args = parser.parse_args()
     from src.predict import predict_checkpoint, system_name  # here: src.predict imports src.train, which imports this module
 
@@ -289,22 +301,37 @@ def main() -> None:
         test = test.iloc[:args.limit_test].reset_index(drop=True)
         name += f"_first{args.limit_test}"
         config["evaluation"]["predictions_subdir"] = f"predictions_first{args.limit_test}"
+    if args.test_subset:
+        n = config["evaluation"]["test_subset"] if args.test_subset == -1 else args.test_subset
+        test = test_subset(test, n, config["seed"])
+        name += f"_subset{n}"
+        config["evaluation"]["predictions_subdir"] = f"predictions_subset{n}"
     out = REPO_ROOT / config["evaluation"]["results_dir"]
     predictions_dir(config).mkdir(parents=True, exist_ok=True)
     print(f"test rows: {len(test):,} (seen {test.seen.sum():,}, move<=10 {test.early.sum():,})")
 
     predictions, source = predict_baselines(test, config)
     models = []
+    decodings = {d: config["evaluation"]["decodings"][d] for d in args.decodings or []}
     for checkpoint in args.checkpoints:
-        system = system_name(checkpoint)
-        if system in predictions or system == HUMAN:
-            raise SystemExit(f"two systems named {system!r}")
-        predictions[system] = predict_checkpoint(checkpoint, test, config, predictions_dir(config))
-        models.append(system)
-    comparisons = [("retrieval", "template")] + [(m, b) for m in models for b in ("template", "retrieval")]
+        for decoding, generation in (decodings or {None: None}).items():
+            system = system_name(checkpoint) + (f"[{decoding}]" if decoding else "")
+            if system in predictions or system == HUMAN:
+                raise SystemExit(f"two systems named {system!r}")
+            predictions[system] = predict_checkpoint(checkpoint, test, config, predictions_dir(config),
+                                                     generation, system)
+            models.append(system)
+    if args.reference:
+        if args.reference not in predictions:
+            raise SystemExit(f"--reference {args.reference!r} is not one of {list(predictions)}")
+        comparisons = [(m, args.reference) for m in models if m != args.reference]
+    else:
+        comparisons = [("retrieval", "template")] + [(m, b) for m in models for b in ("template", "retrieval")]
 
     results, claims_by_system = evaluate(predictions, test, config, comparisons=comparisons)
     results["checkpoints"] = {system_name(c): str(c) for c in args.checkpoints}
+    results["decodings"] = decodings
+    results["test_rows"] = len(test)
     results["retrieval_source"] = source.value_counts().to_dict()
     results["retrieval_source_seen"] = source[test["seen"]].value_counts().to_dict()
     (out / f"{name}.json").write_text(json.dumps(results, indent=1, default=float))
@@ -313,8 +340,11 @@ def main() -> None:
         f"- {k}: {v:,} rows" for k, v in results["retrieval_source"].items()) + "\n")
     if models:
         extra += "\n## Checkpoints\n\n" + "\n".join(f"- {s}: `{c}`" for s, c in results["checkpoints"].items()) + "\n"
+    if decodings:
+        extra += "\n## Decodings\n\n" + "\n".join(f"- [{d}]: `{g}`" for d, g in decodings.items()) + "\n"
+    extra += f"\nTest rows: {len(test):,}" + (" (fixed random subset, global seed)" if args.test_subset else "") + "\n"
     (out / f"{name}.md").write_text(markdown_report(results, list(predictions), extra))
-    if models or args.limit_test:  # the labelling sample is drawn from the full baseline run only
+    if models or args.limit_test or args.test_subset:  # the labelling sample is drawn from the full baseline run only
         print(f"wrote {out / name}.md")
         return
 
