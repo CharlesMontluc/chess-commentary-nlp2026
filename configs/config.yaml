@@ -76,7 +76,10 @@ training:                 # src/train.py (seq2seq fine-tuning, Flan-T5)
     concepts: true
   max_source_tokens: 256
   max_target_tokens: 128  # comments have at most 80 words
-  batch_size: 16
+  batch_size: 16           # effective batch of one optimizer step
+  grad_accum_steps: 1     # micro-batches per step (batch_size / grad_accum_steps rows per pass, gradients
+                          # summed with token weights: same step as one full batch, less GPU memory)
+  gradient_checkpointing: false  # recompute activations in the backward pass (less memory, slower)
   learning_rate: 1.0e-4
   lr_sweep: [3.0e-5, 1.0e-4, 3.0e-4]   # the planned sweep; only 3e-5 was run (Colab quota, see NOTES)
   weight_decay: 0.01
@@ -100,6 +103,7 @@ ablations:                # python -m src.train --ablation <name> (notebooks/kag
                           # each run = `training` + the keys below + its own change (nested keys merged)
   learning_rate: 3.0e-5   # the final Flan-T5's (sweep run 1); flan-t5-base as in `training`
   epochs: 1
+  grad_accum_steps: 2     # 2 x 8 rows per step on a T4 in fp32 (effective batch still 16)
   data:
     subset_rows: 15000    # training subset: random games (global seed) up to 15,000 clean rows (2,380 games,
                           # 15,001 rows); raw_data = all raw rows of the same games (18,827)
@@ -124,6 +128,8 @@ training_qwen:            # python -m src.train --section training_qwen
   lr_sweep: null          # one learning rate (no sweep for Qwen in the plan)
   epochs: 1               # reduced plan (compute limit)
   precision: fp16         # on T4 if src.fp16_check passes, else the notebook trains in fp32
+  grad_accum_steps: 4     # 4 x 4 rows per step: batch 16 ran out of memory on a T4 (16 GB, vocabulary 152k)
+  gradient_checkpointing: true
   lora:                   # peft.LoraConfig
     r: 16                 # rank of the update matrices
     lora_alpha: 32        # scale alpha / r = 2

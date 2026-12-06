@@ -143,8 +143,9 @@ def test_each_ablation_changes_one_factor_of_the_full_model():
     config = load_config()
     training, ablations = config["training"], config["ablations"]
     full = ablation_config(training, ablations, "full")
-    budget = {"learning_rate": 3e-5, "epochs": 1, "run_name": "base-1ep-15k_full",
-              "data": {**training["data"], "subset_rows": 15000}}
+    budget = {"learning_rate": 3e-5, "epochs": 1, "run_name": "base-1ep-15k_full", "grad_accum_steps": 2,
+              "data": {**training["data"], "subset_rows": 15000}}  # 2 x 8 rows: the effective batch stays 16
+    assert full["batch_size"] == training["batch_size"] == 16
     assert {k for k in full if full[k] != training.get(k)} == set(budget)
     assert all(full[k] == v for k, v in budget.items()) and full["model"] == "google/flan-t5-base"
     expected = {"no_engine": {"inputs": {"engine_features": False, "concepts": True}},
@@ -181,3 +182,28 @@ def test_ablations_need_the_learning_rate_and_a_known_name():
         ablation_config(config["training"], {**config["ablations"], "learning_rate": None}, "full")
     with pytest.raises(SystemExit, match="unknown ablation"):
         ablation_config(config["training"], {**config["ablations"], "learning_rate": 1e-4}, "no_engin")
+
+
+def test_accumulated_micro_batches_give_the_full_batch_gradient():
+    """Ablation settings (2 micro-batches of 8, here of 2) give the same step as one batch."""
+    from src.train import accumulate_gradients, micro_batches
+
+    cfg = {"batch_size": 4, "grad_accum_steps": 2}
+    assert micro_batches(cfg) == (2, 2) and micro_batches({"batch_size": 16}) == (16, 1)
+    with pytest.raises(SystemExit, match="divide"):
+        micro_batches({"batch_size": 16, "grad_accum_steps": 3})
+    torch.manual_seed(0)
+    ids = torch.randint(1, 100, (4, 7))
+    labels = torch.randint(1, 100, (4, 5))
+    labels[0, 2:] = -100  # targets of different lengths: the token weights matter
+    labels[3, 4:] = -100
+    batch = {"input_ids": ids, "attention_mask": torch.ones_like(ids), "labels": labels}
+    halves = [{k: v[:2] for k, v in batch.items()}, {k: v[2:] for k, v in batch.items()}]
+    results = []
+    for parts in ([batch], halves):
+        model = tiny_t5().eval()  # no dropout (gradients are still computed)
+        loss = accumulate_gradients(model, parts, cfg, torch.device("cpu"), None, torch.amp.GradScaler("cpu", enabled=False))
+        results.append((loss.item(), [p.grad.clone() for p in model.parameters()]))
+    (full_loss, full), (acc_loss, acc) = results
+    assert math.isclose(full_loss, acc_loss, rel_tol=1e-6)
+    assert all(torch.allclose(a, b, atol=1e-7, rtol=1e-5) for a, b in zip(full, acc))

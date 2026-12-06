@@ -86,7 +86,7 @@ def test_adapter_checkpoint_reloads_the_same_trainable_parameters(tokenizer, tmp
 
 def _tiny_run_config(tmp_path, precision: str, max_steps: int) -> dict:
     config = load_config()
-    config["training"] = {**CFG, "precision": precision, "device": "cpu", "batch_size": 2, "limit_train": 64,
+    config["training"] = {**CFG, "precision": precision, "device": "cpu", "batch_size": 4, "limit_train": 64,
                           "limit_val": 4, "max_steps": max_steps, "eval_every": 1000, "save_every": 1000,
                           "output_dir": str(tmp_path), "run_name": f"tiny_{precision}"}
     return config
@@ -141,8 +141,8 @@ def test_fp16_check_compares_the_two_precisions(tokenizer):
 
     model = get_peft_model(tiny_qwen(tokenizer), LoraConfig(task_type="CAUSAL_LM", **QWEN["lora"]))
     sources = ["comment on this chess move | move: 2. Nf3", "comment on this chess move | move: 9... Qxf2#"] * 2
-    report = compare_precisions(model, tokenizer, sources, ["Develops.", "Mate!"] * 2, {**CFG, "batch_size": 2},
-                                torch.device("cpu"))
+    report = compare_precisions(model, tokenizer, sources, ["Develops.", "Mate!"] * 2, {**CFG, "batch_size": 8},
+                                torch.device("cpu"))  # micro-batches of 8 / grad_accum_steps (4) = 2 rows
     assert len(report["fp32_losses"]) == len(report["fp16_losses"]) == 2
     assert report["finite"] and report["finite_grads"]
     assert report["max_relative_difference"] < 0.05
@@ -157,3 +157,29 @@ def test_generation_accepts_a_sampling_decoding(tokenizer):
     first = generate_causal(model, tokenizer, ["comment on this chess move"], cfg, torch.device("cpu"), None)
     torch.manual_seed(0)
     assert generate_causal(model, tokenizer, ["comment on this chess move"], cfg, torch.device("cpu"), None) == first
+
+
+def test_accumulated_micro_batches_give_the_full_batch_gradient(tokenizer):
+    """Qwen settings (4 micro-batches, gradient checkpointing) give the step of one batch of 4."""
+    from src.train import accumulate_gradients, enable_gradient_checkpointing, micro_batches
+
+    sources = ["comment on this chess move | move: 2. Nf3", "move: 9... Qxf2#", "move: 3. Bb5", "move: 1. e4"]
+    targets = ["Develops.", "Mate in one, the end of a long and sad game!", "The Ruy Lopez.", "Best by test."]
+    cfg = {**CFG, "batch_size": 4}
+    assert micro_batches(cfg) == (1, 4) and cfg["gradient_checkpointing"]
+    grads = []
+    for parts in ([encode_causal(tokenizer, sources, targets, cfg)],
+                  [encode_causal(tokenizer, [s], [t], cfg) for s, t in zip(sources, targets)]):
+        lora = LoraConfig(task_type="CAUSAL_LM", **{**QWEN["lora"], "lora_dropout": 0.0})  # no randomness
+        model = get_peft_model(tiny_qwen(tokenizer), lora)
+        torch.manual_seed(1)
+        for p in model.parameters():  # LoRA B starts at zero: give it values so every gradient is tested
+            if p.requires_grad:
+                p.data.normal_(0, 0.1)
+        enable_gradient_checkpointing(model, cfg)
+        model.train()
+        loss = accumulate_gradients(model, parts, cfg, torch.device("cpu"), None, torch.amp.GradScaler("cpu", enabled=False))
+        grads.append((loss.item(), [p.grad.clone() for p in model.parameters() if p.requires_grad]))
+    (full_loss, full), (acc_loss, acc) = grads
+    assert math.isclose(full_loss, acc_loss, rel_tol=1e-5)
+    assert all(torch.allclose(a, b, atol=1e-6, rtol=1e-4) for a, b in zip(full, acc))

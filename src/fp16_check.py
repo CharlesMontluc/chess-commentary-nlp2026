@@ -16,25 +16,30 @@ from pathlib import Path
 
 import torch
 
-from src.train import NONFINITE_EXIT, encode, load_model, load_rows, pick_device, to_texts
+from src.train import (NONFINITE_EXIT, enable_gradient_checkpointing, encode, load_model, load_rows, micro_batches,
+                       pick_device, to_texts)
 from src.utils import DEFAULT_CONFIG, load_config
 
 
 def compare_precisions(model, tokenizer, sources: list[str], targets: list[str], cfg: dict,
                        device: torch.device) -> dict:
-    """fp32 and fp16 losses on the same batches, and whether fp16 gradients are finite."""
-    size = cfg["batch_size"]
+    """fp32 and fp16 losses on the same micro-batches (the training's micro-batch size), and
+    whether fp16 gradients are finite. Batches go to the GPU one at a time."""
+    size = micro_batches(cfg)[0]
     batches = [encode(tokenizer, sources[i:i + size], targets[i:i + size], cfg) for i in range(0, len(sources), size)]
-    batches = [{k: v.to(device) for k, v in b.items()} for b in batches]
+    on_device = lambda b: {k: v.to(device) for k, v in b.items()}
     model.eval()
+    fp32, fp16 = [], []
     with torch.no_grad():
-        fp32 = [model(**b).loss.item() for b in batches]
-        with torch.autocast(device.type, dtype=torch.float16):
-            fp16 = [model(**b).loss.item() for b in batches]
+        for b in batches:
+            b = on_device(b)
+            fp32.append(model(**b).loss.item())
+            with torch.autocast(device.type, dtype=torch.float16):
+                fp16.append(model(**b).loss.item())
     model.train()
     scaler = torch.amp.GradScaler(device.type)
     with torch.autocast(device.type, dtype=torch.float16):
-        loss = model(**batches[0]).loss
+        loss = model(**on_device(batches[0])).loss
     scaler.scale(loss).backward()
     grads = [p.grad for p in model.parameters() if p.requires_grad and p.grad is not None]
     finite_grads = bool(grads) and all(torch.isfinite(g).all() for g in grads)  # scaled: inf here = overflow
@@ -52,7 +57,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--config", default=DEFAULT_CONFIG, type=Path)
     parser.add_argument("--section", default="training_qwen")
-    parser.add_argument("--batches", type=int, default=4)
+    parser.add_argument("--batches", type=int, default=4, help="micro-batches compared")
     parser.add_argument("--tolerance", type=float, default=0.01, help="max relative loss difference fp16 vs fp32")
     args = parser.parse_args()
     config = load_config(args.config)
@@ -60,7 +65,8 @@ def main() -> None:
     device = pick_device(cfg["device"])
     model, tokenizer = load_model(cfg["model"], cfg)  # fresh LoRA adapters, as at the start of training
     model.to(device)
-    rows = load_rows("val", {**cfg, "limit_val": args.batches * cfg["batch_size"]}, config)
+    enable_gradient_checkpointing(model, cfg)  # as in training
+    rows = load_rows("val", {**cfg, "limit_val": args.batches * micro_batches(cfg)[0]}, config)
     sources, targets = to_texts(rows, cfg)
     report = compare_precisions(model, tokenizer, sources, targets, cfg, device)
     print({k: [round(x, 4) for x in v] if isinstance(v, list) else v for k, v in report.items()})

@@ -61,6 +61,36 @@ def is_causal(cfg: dict) -> bool:
     return cfg.get("kind", "seq2seq") == "causal"
 
 
+def micro_batches(cfg: dict) -> tuple[int, int]:
+    """(micro-batch size, accumulation steps). batch_size is the effective batch of one optimizer
+    step; it is cut into grad_accum_steps micro-batches (to fit the GPU memory), whose gradients
+    are summed with token weights, so a step's gradient is the same as with one full batch."""
+    steps = int(cfg.get("grad_accum_steps") or 1)
+    if steps < 1 or cfg["batch_size"] % steps:
+        raise SystemExit(f"grad_accum_steps ({steps}) must divide batch_size ({cfg['batch_size']})")
+    return cfg["batch_size"] // steps, steps
+
+
+def eval_batch_size(cfg: dict) -> int:
+    """Batch of the validation loss: two micro-batches (no gradients). The token-weighted mean
+    does not depend on it."""
+    return 2 * micro_batches(cfg)[0]
+
+
+def n_loss_tokens(batch: dict[str, torch.Tensor], cfg: dict) -> int:
+    """Number of target tokens the model's mean loss is taken over (a causal model predicts each
+    token from the previous ones: its labels are shifted by one)."""
+    labels = batch["labels"][:, 1:] if is_causal(cfg) else batch["labels"]
+    return int((labels != -100).sum())
+
+
+def enable_gradient_checkpointing(model, cfg: dict) -> None:
+    """Recompute activations in the backward pass instead of keeping them (less GPU memory,
+    about 30% slower; the gradients are the same). Non-reentrant: works with frozen LoRA bases."""
+    if cfg.get("gradient_checkpointing"):
+        model.activation_checkpointing_enable(activation_checkpointing_kwargs={"use_reentrant": False})
+
+
 def load_model(source: str | Path, cfg: dict, trainable: bool = True):
     """(model, tokenizer) from the hub name or a checkpoint folder."""
     if is_causal(cfg):
@@ -161,16 +191,30 @@ def batch_loss(model, batch: dict[str, torch.Tensor], device: torch.device, dtyp
         return model(**batch).loss
 
 
+def accumulate_gradients(model, parts: list[dict[str, torch.Tensor]], cfg: dict, device: torch.device,
+                         dtype: torch.dtype | None, scaler: torch.amp.GradScaler) -> torch.Tensor:
+    """Backward pass over the micro-batches of one step. Each micro-batch's mean loss is weighted
+    by its share of the step's target tokens, so the summed gradients equal those of the mean
+    loss of the whole batch. Returns that mean loss (detached)."""
+    counts = [n_loss_tokens(b, cfg) for b in parts]
+    loss = torch.zeros((), device=device)
+    for part, n in zip(parts, counts):
+        part_loss = batch_loss(model, part, device, dtype) * (n / sum(counts))
+        scaler.scale(part_loss).backward()  # without fp16 the scaler is off: plain backward
+        loss += part_loss.detach()
+    return loss
+
+
 @torch.no_grad()
 def validation_loss(model, tokenizer, sources: list[str], targets: list[str], cfg: dict,
                     device: torch.device, dtype: torch.dtype | None) -> float:
     """Token-weighted mean loss over the whole validation set."""
     model.eval()
     total, n_tokens = 0.0, 0
-    size = 2 * cfg["batch_size"]  # no gradients: larger batches fit
+    size = eval_batch_size(cfg)
     for start in range(0, len(sources), size):
         batch = encode(tokenizer, sources[start:start + size], targets[start:start + size], cfg)
-        n = int((batch["labels"] != -100).sum())
+        n = n_loss_tokens(batch, cfg)
         total += batch_loss(model, batch, device, dtype).item() * n
         n_tokens += n
     model.train()
@@ -284,6 +328,8 @@ def train(config: dict, model=None, tokenizer=None) -> Path:
     if model is None:
         model, tokenizer = load_model(resume or cfg["model"], cfg)
     model.to(device).train()
+    enable_gradient_checkpointing(model, cfg)
+    micro, accum = micro_batches(cfg)
     trainable = [p for p in model.parameters() if p.requires_grad]  # all of them, or the LoRA adapters only
     optimizer = torch.optim.AdamW(trainable, lr=cfg["learning_rate"], weight_decay=cfg["weight_decay"])
     scheduler = get_linear_schedule_with_warmup(optimizer, math.ceil(cfg["warmup_ratio"] * total_steps), total_steps)
@@ -302,7 +348,7 @@ def train(config: dict, model=None, tokenizer=None) -> Path:
             torch.cuda.set_rng_state_all(saved["cuda_rng"])
         state.update(step=saved["step"], best_val_loss=saved["best_val_loss"])
     print(f"run {run} | device {device} {dtype or 'fp32'} | train {len(train_src):,} val {len(val_src):,} | "
-          f"{steps_per_epoch:,} steps/epoch, {total_steps:,} in all | "
+          f"{steps_per_epoch:,} steps/epoch, {total_steps:,} in all | batch {cfg['batch_size']} = {accum} x {micro} | "
           + (f"resumed at step {state['step']:,}" if resume else "new run"))
 
     def log(entry: dict) -> None:
@@ -325,9 +371,9 @@ def train(config: dict, model=None, tokenizer=None) -> Path:
     while state["step"] < stop_at:
         epoch, i = divmod(state["step"], steps_per_epoch)
         rows = epoch_order(len(train_src), epoch, seed)[i * cfg["batch_size"]:(i + 1) * cfg["batch_size"]]
-        batch = encode(tokenizer, [train_src[r] for r in rows], [train_tgt[r] for r in rows], cfg)
-        loss = batch_loss(model, batch, device, dtype)
-        scaler.scale(loss).backward()  # without fp16: plain backward
+        parts = [encode(tokenizer, [train_src[r] for r in rows[j:j + micro]], [train_tgt[r] for r in rows[j:j + micro]], cfg)
+                 for j in range(0, len(rows), micro)]
+        loss = accumulate_gradients(model, parts, cfg, device, dtype, scaler)
         scaler.unscale_(optimizer)     # clip the true gradients
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         scaler.step(optimizer)         # fp16: skipped when a gradient is inf/NaN (the scale is then lowered)
@@ -415,6 +461,8 @@ def main() -> None:
     parser.add_argument("--output-dir", help="folder of the runs, e.g. on Google Drive")
     parser.add_argument("--device", help="auto, cuda, mps or cpu")
     parser.add_argument("--batch-size", type=int, help="e.g. smaller for a local test")
+    parser.add_argument("--grad-accum-steps", type=int,
+                        help="micro-batches per step (batch-size / this per pass; same effective batch)")
     parser.add_argument("--limit-train", type=int)
     parser.add_argument("--limit-val", type=int)
     parser.add_argument("--max-steps", type=int)
@@ -428,7 +476,7 @@ def main() -> None:
     elif args.section != "training":  # same data, inputs, validation and decoding; only the listed keys differ
         config["training"] = {**config["training"], **config[args.section]}
     overrides = {"learning_rate": args.lr, "model": args.model, "run_name": args.run_name,
-                 "output_dir": args.output_dir, "batch_size": args.batch_size, "device": args.device, "limit_train": args.limit_train,
+                 "output_dir": args.output_dir, "batch_size": args.batch_size, "grad_accum_steps": args.grad_accum_steps, "device": args.device, "limit_train": args.limit_train,
                  "limit_val": args.limit_val, "max_steps": args.max_steps, "precision": args.precision,
                  "time_limit_hours": args.time_limit_hours}
     config["training"].update({k: v for k, v in overrides.items() if v is not None})
