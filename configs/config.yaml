@@ -130,3 +130,8 @@ training_qwen:            # python -m src.train --section training_qwen
     lora_dropout: 0.05
     target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]  # every linear layer of the blocks
     bias: none
+
+demo:                     # Streamlit demo (app.py)
+  checkpoint: models/flan-t5-base_lr3e-05/best   # model loaded by default, if the folder exists
+                                                 # (else the template baseline); DEMO_CHECKPOINT
+                                                 # or --checkpoint override it

@@ -1,0 +1,7 @@
+# Theme of the demo (app.py): a chess-board green as the accent colour, so that red only
+# ever means a false claim or a bad move.
+[theme]
+primaryColor = "#15803d"
+
+[browser]
+gatherUsageStats = false

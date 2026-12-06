@@ -7,8 +7,8 @@ import shutil
 import chess
 import pytest
 
-from src.demo import (EXAMPLES, InputError, check_comment, comment_move, demo_device, load_commenter, parse_move,
-                      parse_position)
+from src.demo import (EXAMPLES, InputError, check_comment, claim_colour, comment_move, demo_device, engine_best_move,
+                      highlight_spans, legal_moves_san, load_commenter, parse_move, parse_position)
 from src.utils import REPO_ROOT, load_config
 
 CONFIG = load_config()
@@ -84,7 +84,8 @@ def test_checker_groups_claims_as_in_the_metric(engine):
     assert claims["material"]["reported as"] == "counted only if verified true"
 
 
-def test_checkpoint_folder_loads_on_cpu_and_comments(engine, tmp_path):
+def tiny_checkpoint(folder):
+    """A tiny random T5 run folder (best/ + the run's config.json), for CPU tests."""
     import torch
     from transformers import AutoTokenizer, T5Config, T5ForConditionalGeneration
 
@@ -92,11 +93,17 @@ def test_checkpoint_folder_loads_on_cpu_and_comments(engine, tmp_path):
     tokenizer = AutoTokenizer.from_pretrained("google/flan-t5-small", local_files_only=True)
     model = T5ForConditionalGeneration(T5Config(vocab_size=len(tokenizer), d_model=16, d_kv=4, d_ff=32, num_layers=1,
                                                 num_heads=2, decoder_start_token_id=0, pad_token_id=0))
-    best = tmp_path / "tiny_run" / "best"
+    best = folder / "tiny_run" / "best"
     model.save_pretrained(best)
     tokenizer.save_pretrained(best)
-    run_cfg = {**CONFIG["training"], "inputs": {"engine_features": False, "concepts": True}}
+    run_cfg = {**CONFIG["training"], "inputs": {"engine_features": False, "concepts": True},
+               "generation": {"num_beams": 1, "max_new_tokens": 4}}
     (best.parent / "config.json").write_text(json.dumps(run_cfg))
+    return best
+
+
+def test_checkpoint_folder_loads_on_cpu_and_comments(engine, tmp_path):
+    best = tiny_checkpoint(tmp_path)
     commenter = load_commenter(best, {**CONFIG, "training": {**CONFIG["training"],
                                                              "generation": {"num_beams": 1, "max_new_tokens": 4}}})
     assert commenter.name == "tiny_run" and commenter.device == "cpu" and "M parameters" in commenter.size
@@ -123,3 +130,52 @@ def test_app_page_comments_an_example_and_reports_bad_input():
     app.text_input(key="san").set_value("Ke3").run()
     app.button[0].click().run()
     assert app.error and "not legal" in app.error[0].value
+
+
+def test_move_list_best_move_and_claim_highlighting(engine):
+    board = chess.Board()
+    sans = legal_moves_san(board)
+    assert len(sans) == 20 and sans[:4] == ["Na3", "Nc3", "Nf3", "Nh3"] and sans[-1] == "h4"  # pieces first
+    _, fen, _ = EXAMPLES[1]
+    assert engine_best_move(engine, chess.Board(fen), CONFIG["engine"]) == "Qxf7#"
+    claims = [{"words": "blunder", "kind": "move_quality", "verdict": "false"},
+              {"words": "wins material", "kind": "material", "verdict": "false"},
+              {"words": "Nf3", "kind": "notation", "verdict": "true"}]
+    pieces = highlight_spans("Blunder! It wins material, Nf3 next.", claims)
+    assert "".join(text for text, _ in pieces) == "Blunder! It wins material, Nf3 next."
+    assert [(text, claim_colour(c)) for text, c in pieces if c] == [("Blunder", "false"), ("wins material", "uncounted"),
+                                                                     ("Nf3", "true")]
+    assert highlight_spans("", claims) == [] and highlight_spans("No claim.", []) == [("No claim.", None)]
+
+
+@needs_stockfish
+def test_app_starts_with_a_commented_example_and_comments_a_chosen_move():
+    from streamlit.testing.v1 import AppTest
+
+    app = AppTest.from_file(str(REPO_ROOT / "app.py"), default_timeout=120).run()
+    assert not app.exception and not app.error
+    assert app.selectbox(key="example").value == EXAMPLES[2][0]  # preselected, already commented
+    assert app.selectbox(key="move").value.startswith("Qg4")
+    assert any("class='cc-card" in m.value and "Blunder" in m.value for m in app.markdown)
+    best = next(o for o in app.selectbox(key="move").options if "★" in o)
+    app.selectbox(key="move").set_value(best).run()  # choosing a move comments it, no typing
+    assert not app.exception and not app.error
+    assert any("class='cc-card" in m.value and "Best move" in m.value for m in app.markdown)
+    app.text_input(key="fen").set_value("4k3/8/8/8/8/8/4P3/4K3 b - - 0 1").run()  # own position: no move yet
+    assert app.selectbox(key="example").value == "(your own position)"
+    assert app.selectbox(key="move").value == "Choose a move ..." and not any("class='cc-card" in m.value for m in app.markdown)
+    app.text_input(key="fen").set_value("not a fen").run()
+    assert app.error and "Invalid FEN" in app.error[0].value
+
+
+@needs_stockfish
+def test_app_loads_the_default_checkpoint_and_compares_with_the_template(tmp_path, monkeypatch):
+    from streamlit.testing.v1 import AppTest
+
+    monkeypatch.setenv("DEMO_CHECKPOINT", str(tiny_checkpoint(tmp_path)))
+    app = AppTest.from_file(str(REPO_ROOT / "app.py"), default_timeout=120).run()
+    assert not app.exception and app.text_input(key="checkpoint").value.endswith("best")
+    assert any("tiny_run" in m.value for m in app.sidebar.success)
+    app.toggle(key="compare").set_value(True).run()
+    card = next(m.value for m in app.markdown if "class='cc-card" in m.value)
+    assert "template baseline" in card and "tiny_run" in card

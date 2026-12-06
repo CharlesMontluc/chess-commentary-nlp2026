@@ -126,6 +126,19 @@ def move_row(board: chess.Board, move: chess.Move, engine: chess.engine.SimpleEn
     return {**features, "previous_fen": fen, "move_uci": move.uci(), "move_san": board.san(move), "concepts": []}
 
 
+def engine_best_move(engine: chess.engine.SimpleEngine, board: chess.Board, engine_cfg: dict) -> str | None:
+    """Stockfish's first choice in the position, in SAN (same depth as the features)."""
+    pv = analyse(engine, board.fen(), engine_cfg).pv
+    return board.san(chess.Move.from_uci(pv[0])) if pv else None
+
+
+def legal_moves_san(board: chess.Board) -> list[str]:
+    """The legal moves in SAN: pieces first (K, Q, R, B, N), then castling and pawn moves,
+    alphabetical inside each group, so a move is easy to find in a list."""
+    order = {"K": 0, "Q": 1, "R": 2, "B": 3, "N": 4, "O": 5}
+    return sorted((board.san(m) for m in board.legal_moves), key=lambda s: (order.get(s[0], 6), s))
+
+
 # ---------------------------------------------------------------------------
 # Comment generators
 # ---------------------------------------------------------------------------
@@ -220,6 +233,39 @@ def check_comment(comment: str, row: dict, thresholds: dict) -> list[dict]:
              "verdict": "true" if c.correct else "false", "reported as": reported_as(c.kind)} for c in claims]
 
 
+def claim_colour(claim: dict) -> str:
+    """How the app colours a claim: "true" (verified true), "false" (a false claim counted by the
+    metric), or "uncounted" (a check, mate or material claim the checker calls false: not
+    counted, since such verdicts were mostly words that are not claims, NOTES.md)."""
+    if claim["verdict"] == "true":
+        return "true"
+    return "uncounted" if claim["kind"] in VERIFIED_KINDS else "false"
+
+
+def highlight_spans(comment: str, claims: list[dict]) -> list[tuple[str, dict | None]]:
+    """The comment cut into pieces, each with the claim it belongs to (None for plain text).
+    Each claim's words are found in the comment (case-insensitive, first free occurrence)."""
+    taken: list[tuple[int, int, dict]] = []
+    lower = comment.lower()
+    for claim in claims:
+        words, start = claim["words"].lower(), 0
+        while words and (pos := lower.find(words, start)) >= 0:
+            end = pos + len(words)
+            if all(end <= a or pos >= b for a, b, _ in taken):
+                taken.append((pos, end, claim))
+                break
+            start = pos + 1
+    pieces, at = [], 0
+    for pos, end, claim in sorted(taken, key=lambda x: x[0]):
+        if pos > at:
+            pieces.append((comment[at:pos], None))
+        pieces.append((comment[pos:end], claim))
+        at = end
+    if at < len(comment):
+        pieces.append((comment[at:], None))
+    return pieces
+
+
 @dataclass
 class Result:
     row: dict
@@ -230,6 +276,14 @@ class Result:
     generation_seconds: float
 
 
+def comment_row(row: dict, commenter: Commenter, config: dict) -> tuple[str, list[dict], float]:
+    """A commenter's comment on an analysed move, the checker's verdicts, and the generation time."""
+    start = time.perf_counter()
+    comment = commenter.comment(row)
+    seconds = time.perf_counter() - start
+    return comment, check_comment(comment, row, config["engine"]["thresholds"]), seconds
+
+
 def comment_move(fen: str, san: str, commenter: Commenter, engine: chess.engine.SimpleEngine, config: dict) -> Result:
     """Everything the app shows for one move. Raises InputError for invalid input."""
     board = parse_position(fen)
@@ -237,12 +291,10 @@ def comment_move(fen: str, san: str, commenter: Commenter, engine: chess.engine.
     start = time.perf_counter()
     row = move_row(board, move, engine, config["engine"])
     engine_seconds = time.perf_counter() - start
-    start = time.perf_counter()
-    comment = commenter.comment(row)
-    generation_seconds = time.perf_counter() - start
+    comment, claims, generation_seconds = comment_row(row, commenter, config)
     inputs = commenter.settings.get("inputs", {"engine_features": True, "concepts": True})
-    return Result(row, build_source(row, inputs["engine_features"], inputs["concepts"]), comment,
-                  check_comment(comment, row, config["engine"]["thresholds"]), engine_seconds, generation_seconds)
+    return Result(row, build_source(row, inputs["engine_features"], inputs["concepts"]), comment, claims,
+                  engine_seconds, generation_seconds)
 
 
 def feature_table(row: dict) -> list[tuple[str, str]]:
