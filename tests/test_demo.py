@@ -1,0 +1,125 @@
+"""Tests for the demo (src/demo.py and app.py). Stockfish tests are skipped if it is not installed;
+models: a tiny random T5 on the CPU only."""
+
+import json
+import shutil
+
+import chess
+import pytest
+
+from src.demo import (EXAMPLES, InputError, check_comment, comment_move, demo_device, load_commenter, parse_move,
+                      parse_position)
+from src.utils import REPO_ROOT, load_config
+
+CONFIG = load_config()
+needs_stockfish = pytest.mark.skipif(shutil.which(CONFIG["engine"]["path"]) is None, reason="Stockfish not installed")
+
+
+@pytest.fixture(scope="module")
+def engine():
+    from src.demo import open_engine
+
+    if shutil.which(CONFIG["engine"]["path"]) is None:
+        pytest.skip("Stockfish not installed")
+    process = open_engine(CONFIG["engine"])
+    yield process
+    process.quit()
+
+
+def test_invalid_positions_give_clear_errors():
+    with pytest.raises(InputError, match="Enter a position"):
+        parse_position("  ")
+    with pytest.raises(InputError, match="Invalid FEN"):
+        parse_position("not a fen")
+    with pytest.raises(InputError, match="Impossible position"):
+        parse_position("8/8/8/8/8/8/8/8 w - - 0 1")  # no kings
+    with pytest.raises(InputError, match="already over"):
+        parse_position("rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3")  # fool's mate
+    assert parse_position("  rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR   w KQkq - 0 1 ") == chess.Board()
+
+
+def test_invalid_moves_give_clear_errors():
+    board = chess.Board()
+    assert parse_move(board, " Nf3 ") == chess.Move.from_uci("g1f3")
+    with pytest.raises(InputError, match="not legal here \\(White to move\\). Legal moves: .*Nf3"):
+        parse_move(board, "Nf6")
+    with pytest.raises(InputError, match="not a move in SAN"):
+        parse_move(board, "hello")
+    with pytest.raises(InputError, match="Enter a move"):
+        parse_move(board, "")
+    two_knights = chess.Board("4k3/8/8/8/8/8/8/1N2KN2 w - - 0 1")
+    with pytest.raises(InputError, match="ambiguous"):
+        parse_move(two_knights, "Nd2")
+
+
+def test_mac_gpu_is_refused(monkeypatch):
+    monkeypatch.setenv("DEMO_DEVICE", "mps")
+    with pytest.raises(RuntimeError, match="refused"):
+        demo_device()
+    monkeypatch.setenv("DEMO_DEVICE", "cpu")
+    assert demo_device() == "cpu"
+
+
+def test_examples_with_the_template(engine):
+    commenter = load_commenter(None, CONFIG)
+    assert commenter.name == "template" and commenter.model is None
+    expected = {"Qxf7#": ("mate", "true"), "Nc7+": ("fork", "true"), "Bg4": ("pin", "true"), "Qg4": ("material", "true")}
+    for _, fen, san in EXAMPLES:
+        result = comment_move(fen, san, commenter, engine, CONFIG)
+        assert result.comment and result.row["move_san"] == san
+        assert "concepts: none" in result.source
+        claims = {(c["kind"], c["verdict"]) for c in result.claims}
+        if san in expected:
+            assert expected[san] in claims
+        assert all(c["verdict"] == "true" for c in result.claims)  # the template states only true facts
+    with pytest.raises(InputError):
+        comment_move(EXAMPLES[0][1], "Ke2??", commenter, engine, CONFIG)
+
+
+def test_checker_groups_claims_as_in_the_metric(engine):
+    _, fen, san = EXAMPLES[2]  # 2.Qg4?? hangs the queen
+    row = comment_move(fen, san, load_commenter(None, CONFIG), engine, CONFIG).row
+    claims = {c["kind"]: c for c in check_comment("A brilliant move! It wins material.", row, CONFIG["engine"]["thresholds"])}
+    assert claims["move_quality"]["verdict"] == "false" and claims["move_quality"]["reported as"] == "main metric"
+    assert claims["material"]["reported as"] == "counted only if verified true"
+
+
+def test_checkpoint_folder_loads_on_cpu_and_comments(engine, tmp_path):
+    import torch
+    from transformers import AutoTokenizer, T5Config, T5ForConditionalGeneration
+
+    torch.manual_seed(0)
+    tokenizer = AutoTokenizer.from_pretrained("google/flan-t5-small", local_files_only=True)
+    model = T5ForConditionalGeneration(T5Config(vocab_size=len(tokenizer), d_model=16, d_kv=4, d_ff=32, num_layers=1,
+                                                num_heads=2, decoder_start_token_id=0, pad_token_id=0))
+    best = tmp_path / "tiny_run" / "best"
+    model.save_pretrained(best)
+    tokenizer.save_pretrained(best)
+    run_cfg = {**CONFIG["training"], "inputs": {"engine_features": False, "concepts": True}}
+    (best.parent / "config.json").write_text(json.dumps(run_cfg))
+    commenter = load_commenter(best, {**CONFIG, "training": {**CONFIG["training"],
+                                                             "generation": {"num_beams": 1, "max_new_tokens": 4}}})
+    assert commenter.name == "tiny_run" and commenter.device == "cpu" and "M parameters" in commenter.size
+    assert next(commenter.model.parameters()).device.type == "cpu"
+    result = comment_move(EXAMPLES[0][1], EXAMPLES[0][2], commenter, engine, CONFIG)
+    assert isinstance(result.comment, str) and "engine:" not in result.source  # the run's own inputs
+    with pytest.raises(InputError, match="not found"):
+        load_commenter(tmp_path / "missing", CONFIG)
+    with pytest.raises(InputError, match="No model weights"):
+        load_commenter(tmp_path, CONFIG)
+
+
+@needs_stockfish
+def test_app_page_comments_an_example_and_reports_bad_input():
+    from streamlit.testing.v1 import AppTest
+
+    app = AppTest.from_file(str(REPO_ROOT / "app.py"), default_timeout=120).run()
+    assert not app.exception
+    app.selectbox(key="example").set_value(EXAMPLES[1][0]).run()
+    assert app.text_input(key="fen").value == EXAMPLES[1][1]
+    app.button[0].click().run()
+    assert not app.exception and not app.error
+    assert any("Checkmate" in m.value for m in app.markdown)
+    app.text_input(key="san").set_value("Ke3").run()
+    app.button[0].click().run()
+    assert app.error and "not legal" in app.error[0].value
