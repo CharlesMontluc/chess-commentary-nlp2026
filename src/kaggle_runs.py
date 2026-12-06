@@ -97,14 +97,18 @@ def restore_runs(input_root: Path, runs_dir: Path) -> dict[str, Path]:
 @dataclass
 class Job:
     """One command of the queue (or a function giving it, called at launch: for arguments known
-    only then). "{hours}" in the command is replaced, at launch, by the time left in the session. `fallback` runs instead when the command stops on non-finite numbers.
-    `ready`: the job waits until it returns True (e.g. its models are trained). Jobs of the same
-    `group` never run at the same time (evaluations share caches). `min_hours`: the session time
-    a job needs to start (default: the queue's)."""
+    only then; it may return None to skip the job). "{hours}" in the command is replaced, at
+    launch, by the time left in the session. `fallback` runs instead when the command stops on
+    non-finite numbers. `ready`: the job waits until it returns True (e.g. its models are
+    trained). `after`: names of jobs it waits for, whatever their exit code (also their
+    fallbacks), so a failed job never blocks it. Jobs of the same `group` never run at the same
+    time (evaluations share caches). `min_hours`: the session time a job needs to start
+    (default: the queue's)."""
     name: str
-    cmd: list[str] | Callable[[], list[str]]
+    cmd: list[str] | Callable[[], list[str] | None]
     fallback: "Job | None" = None
     ready: Callable[[], bool] | None = None
+    after: tuple[str, ...] = ()
     group: str | None = None
     min_hours: float | None = None
 
@@ -112,14 +116,18 @@ class Job:
 def run_queue(jobs: list[Job], gpus: list[str], log_dir: Path, hours_left: Callable[[], float],
               min_hours: float = 0.5, poll: float = 30.0, echo: Callable[[str], None] = print) -> dict[str, int | None]:
     """Run the jobs, at most one per GPU at a time (CUDA_VISIBLE_DEVICES): each free GPU takes
-    the first pending job that can start. Returns {job name: exit code}; None for jobs that could
-    not start (time left, or never ready)."""
+    the first pending job that can start. A failed job only stops itself. Every job gets
+    PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (less fragmentation: fewer out-of-memory
+    errors with "reserved but unallocated" memory). Returns {job name: exit code}; None for jobs
+    that could not start (time left, never ready, or a command function that gave None)."""
     log_dir.mkdir(parents=True, exist_ok=True)
     pending, running, codes = list(jobs), {}, {}
 
     def can_start(job: Job) -> bool:
         busy_groups = {j.group for j, *_ in running.values() if j.group}
+        unfinished = {j.name for j in pending} | {j.name for j, *_ in running.values()}
         return ((job.group is None or job.group not in busy_groups)
+                and not unfinished & set(job.after)
                 and hours_left() >= (job.min_hours if job.min_hours is not None else min_hours)
                 and (job.ready is None or job.ready()))
 
@@ -127,14 +135,20 @@ def run_queue(jobs: list[Job], gpus: list[str], log_dir: Path, hours_left: Calla
         for gpu in gpus:
             if gpu in running:
                 continue
-            job = next((j for j in pending if can_start(j)), None)
+            while (job := next((j for j in pending if can_start(j)), None)) is not None:
+                pending.remove(job)
+                cmd = job.cmd() if callable(job.cmd) else job.cmd
+                if cmd is not None:
+                    break
+                codes[job.name] = None
+                echo(f"skipped: {job.name} (nothing to do)")
             if job is None:
                 continue
-            pending.remove(job)
-            cmd = [c.replace("{hours}", f"{hours_left():.3f}") for c in (job.cmd() if callable(job.cmd) else job.cmd)]
+            cmd = [c.replace("{hours}", f"{hours_left():.3f}") for c in cmd]
             log = open(log_dir / f"{job.name}.log", "a")
-            proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT,
-                                    env={**os.environ, "CUDA_VISIBLE_DEVICES": gpu, "PYTHONUNBUFFERED": "1"})
+            env = {"PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True", **os.environ,
+                   "CUDA_VISIBLE_DEVICES": gpu, "PYTHONUNBUFFERED": "1"}
+            proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, env=env)
             running[gpu] = (job, proc, log, log.tell())  # echo only what this run writes
             echo(f"[gpu {gpu}] start {job.name}: {' '.join(cmd)}")
         if not running:  # nothing can start any more: no time left, or waiting on jobs that failed

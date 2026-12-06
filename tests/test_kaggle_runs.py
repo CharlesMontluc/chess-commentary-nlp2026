@@ -131,3 +131,27 @@ def test_queue_waits_for_ready_jobs_and_keeps_a_group_serial(tmp_path):
     starts = [line.split(" start ")[1].split(":")[0] for line in lines if " start " in line]
     assert starts == ["train", "eval_now", "eval_after_train"]  # eval_now first: e1 waits for training
     assert "done True" in (tmp_path / "eval_after_train.log").read_text()
+
+
+def test_a_failed_job_never_blocks_the_jobs_after_it(tmp_path):
+    import sys
+
+    from src.kaggle_runs import Job, run_queue
+
+    def script(code, text=""):
+        return [sys.executable, "-c", f"import os; print({text!r}, os.environ.get('PYTORCH_CUDA_ALLOC_CONF')); raise SystemExit({code})"]
+
+    oom = Job("qwen_fp16", script(1, "CUDA out of memory"), fallback=Job("qwen_fp32", script(0)))
+    nan = Job("qwen2_fp16", script(3), fallback=Job("qwen2_fp32", script(1)))  # fallback fails too
+    eval_all = Job("eval_final", lambda: script(0, "evaluating"), after=("qwen_fp16", "qwen_fp32", "qwen2_fp16", "qwen2_fp32"))
+    skipped = Job("eval_nothing", lambda: None)
+    lines = []
+    codes = run_queue([eval_all, skipped, oom, nan, Job("ablation", script(0))], ["0"], tmp_path, lambda: 5.0,
+                      poll=0.05, echo=lines.append)
+    assert codes == {"eval_nothing": None, "qwen_fp16": 1, "qwen2_fp16": 3, "qwen2_fp32": 1, "ablation": 0,
+                     "eval_final": 0}  # qwen_fp32 runs only after non-finite numbers (exit 3), not after an OOM
+    starts = [line.split(" start ")[1].split(":")[0] for line in lines if " start " in line]
+    assert starts.index("eval_final") > max(starts.index(n) for n in ("qwen_fp16", "qwen2_fp16", "qwen2_fp32"))
+    ended = [line for line in lines if "ended with" in line]
+    assert ended.index(next(l for l in ended if "qwen2_fp32" in l)) < ended.index(next(l for l in ended if "eval_final" in l))
+    assert "expandable_segments:True" in (tmp_path / "ablation.log").read_text()
