@@ -90,25 +90,20 @@ training:                 # src/train.py (seq2seq fine-tuning, Flan-T5)
   time_limit_hours: null  # stop cleanly after this long, last/ saved (Kaggle: sessions end at 12 h)
   seed: null              # training seed (data order, dropout); null = the global seed. The val sample always uses the global seed
 
-ablations:                # python -m src.train --ablation <name> (notebooks/ablations_colab.ipynb)
+ablations:                # python -m src.train --ablation <name> (notebooks/kaggle_train.ipynb)
                           # each run = `training` + the keys below + its own change (nested keys merged)
-  learning_rate: 3.0e-5   # the final Flan-T5 model's (sweep run 1; the sweep was stopped by the compute limit)
-  epochs: 1               # 1-epoch budget for every ablation run, the full-model references included
-  run_prefix: ablation-1ep  # run folders: <run_prefix>_<name>
+  model: google/flan-t5-small  # reduced plan (compute limit): ablations on the small model
+  learning_rate: 3.0e-4   # standard for t5-small with AdamW (not tuned)
+  epochs: 1
+  run_prefix: small-1ep   # run folders: <run_prefix>_<name>
   runs:                   # one factor at a time against the full model (clean, truncate, both input blocks)
-    full: {}              # reference at the same budget
-    full_seed43:          # second seed of the reference: run-to-run variance
-      seed: 43            # data order and dropout only; the 500 val-sample rows stay those of the global seed
+    full: {}              # the reference of the paired tests
     no_engine:
       inputs: {engine_features: false}
     no_concepts:
       inputs: {concepts: false}
     raw_data:
       data: {clean: false}
-    drop_mode:
-      data: {mode: drop}
-    full_lr1e-4:          # the full model at the other learning rate: a minimal 2-value comparison at 1 epoch
-      learning_rate: 1.0e-4
 
 training_qwen:            # python -m src.train --section training_qwen
                           # only these keys differ from `training`: same data, inputs, validation,
@@ -117,6 +112,8 @@ training_qwen:            # python -m src.train --section training_qwen
   model: Qwen/Qwen2.5-0.5B-Instruct
   learning_rate: 2.0e-4   # usual for LoRA (adapters start at zero and need larger steps than full fine-tuning)
   lr_sweep: null          # one learning rate (no sweep for Qwen in the plan)
+  epochs: 1               # reduced plan (compute limit)
+  precision: fp16         # on T4 if src.fp16_check passes, else the notebook trains in fp32
   lora:                   # peft.LoraConfig
     r: 16                 # rank of the update matrices
     lora_alpha: 32        # scale alpha / r = 2

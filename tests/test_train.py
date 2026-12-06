@@ -141,20 +141,18 @@ def test_each_ablation_changes_one_factor_of_the_full_model():
     from src.utils import load_config
 
     config = load_config()
-    training, ablations = config["training"], {**config["ablations"], "learning_rate": 5e-4}
+    training, ablations = config["training"], config["ablations"]
     full = ablation_config(training, ablations, "full")
-    budget = {"learning_rate": 5e-4, "epochs": 1, "run_name": "ablation-1ep_full"}
+    budget = {"model": "google/flan-t5-small", "learning_rate": 3e-4, "epochs": 1, "run_name": "small-1ep_full"}
     assert {k for k in full if full[k] != training.get(k)} == set(budget)
     assert all(full[k] == v for k, v in budget.items())
-    expected = {"full_seed43": {"seed": 43}, "no_engine": {"inputs": {"engine_features": False, "concepts": True}},
+    expected = {"no_engine": {"inputs": {"engine_features": False, "concepts": True}},
                 "no_concepts": {"inputs": {"engine_features": True, "concepts": False}},
-                "raw_data": {"data": {**training["data"], "clean": False}},
-                "drop_mode": {"data": {**training["data"], "mode": "drop"}},
-                "full_lr1e-4": {"learning_rate": 1e-4}}
+                "raw_data": {"data": {**training["data"], "clean": False}}}
     assert set(ablations["runs"]) == {"full", *expected}
     for name, change in expected.items():
         cfg = ablation_config(training, ablations, name)
-        assert cfg["run_name"] == f"ablation-1ep_{name}"
+        assert cfg["run_name"] == f"small-1ep_{name}"
         assert {k: cfg[k] for k in cfg if cfg[k] != full.get(k) and k != "run_name"} == change
     assert training["data"]["clean"] and training["inputs"]["concepts"]  # the base config is not modified
 
