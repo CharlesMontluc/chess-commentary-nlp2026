@@ -149,7 +149,8 @@ def test_each_ablation_changes_one_factor_of_the_full_model():
     expected = {"full_seed43": {"seed": 43}, "no_engine": {"inputs": {"engine_features": False, "concepts": True}},
                 "no_concepts": {"inputs": {"engine_features": True, "concepts": False}},
                 "raw_data": {"data": {**training["data"], "clean": False}},
-                "drop_mode": {"data": {**training["data"], "mode": "drop"}}}
+                "drop_mode": {"data": {**training["data"], "mode": "drop"}},
+                "full_lr1e-4": {"learning_rate": 1e-4}}
     assert set(ablations["runs"]) == {"full", *expected}
     for name, change in expected.items():
         cfg = ablation_config(training, ablations, name)

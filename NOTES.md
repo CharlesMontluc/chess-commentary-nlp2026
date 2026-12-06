@@ -587,3 +587,17 @@ test 15,405 / 12,561. Concepts: 64.1% of rows empty, 1,993 rows with 2-5 concept
   (full, full_seed43, no_engine) ran end to end on CPU with flan-t5-small (32 rows); no_engine's
   inputs have no engine block. The notebook loop stops at the first failed run (checked in
   IPython). Its last cell rescores the ablation runs (copy rate) and writes `ablations.md`.
+
+## Compute limit: sweep stopped, GPU work moved to Kaggle
+- **The Flan-T5-base sweep was stopped by the compute limit.** Colab's free GPU quota ran out
+  (no paid plan). Run 1 (learning rate 3e-5, 3 epochs, 10,158 steps, best validation loss
+  2.9433) is complete on Drive. Run 2 (1e-4) never reached a checkpoint, so it does not exist;
+  run 3 (3e-4) never started. **Run 1 becomes the final Flan-T5 model** (`flan-t5-base_lr3e-05`).
+  It was not selected among learning rates; it is the only finished run.
+- **Ablation learning rate = 3e-5** (run 1's), set in `ablations.learning_rate`.
+- **Extra run `full_lr1e-4`:** the full model at 1 epoch with learning rate 1e-4. Together with
+  `full` (3e-5, 1 epoch), it gives a minimal learning-rate comparison. **Limitation for the
+  report:** 2 learning rates at a 1-epoch budget instead of the planned 3-value sweep at 3
+  epochs. The final model's learning rate was never tuned at its own budget, and a 1-epoch
+  comparison may not rank learning rates as a 3-epoch one would (a higher learning rate often
+  helps more when there are fewer steps).
