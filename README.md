@@ -28,7 +28,8 @@ src/preprocessing.py       data pipeline (load, validate, clean, flag, split)
 notebooks/exploration.ipynb  dataset statistics before/after cleaning
 tests/                     pytest unit tests
 models/                    trained model checkpoints (not in git)
-app.py, Dockerfile         demo (later phase)
+app.py, src/demo.py        Streamlit demo (one move -> comment, Stockfish features, checker verdicts)
+Dockerfile                 demo image (CPU, Stockfish included)
 ```
 
 ## Installation
@@ -49,6 +50,34 @@ python -m src.preprocessing                       # -> data/processed/truncate/{
 python -m src.preprocessing --long-comments drop  # -> data/processed/drop/... (ablation)
 pytest
 ```
+
+## Demo
+
+A Streamlit page: choose an example position or enter a FEN and a move in SAN; it shows the
+board, the comment, the Stockfish features, the factuality checker's verdict on each claim, the
+inference time and the model size. Invalid input (bad FEN, illegal or ambiguous move, finished
+game) gives an error message. Models run on the CPU only (`DEMO_DEVICE=cuda` to use an NVIDIA
+GPU; the Mac GPU is refused). Needs Stockfish on PATH, or `STOCKFISH_PATH`.
+
+```bash
+streamlit run app.py                                                  # template baseline
+streamlit run app.py -- --checkpoint models/flan-t5-base_lr3e-05/best  # a trained checkpoint
+```
+
+Without a checkpoint (or if it fails to load) the page uses the template baseline. A checkpoint is
+a `best/` folder of a training run; the run's `config.json` in the parent folder gives its inputs.
+
+Docker (Stockfish from Debian, CPU PyTorch; the checkpoint is mounted, not copied into the image):
+
+```bash
+docker build -t chess-commentary-demo .
+docker run --rm -p 8501:8501 chess-commentary-demo          # template baseline
+docker run --rm -p 8501:8501 \
+  -v "$PWD/models/flan-t5-base_lr3e-05:/models/run:ro" -e DEMO_CHECKPOINT=/models/run/best \
+  chess-commentary-demo                                     # trained model
+```
+
+Then open http://localhost:8501.
 
 ## Dataset
 
