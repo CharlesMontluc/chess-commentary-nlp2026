@@ -26,6 +26,7 @@ RUN pip install --no-cache-dir torch==2.15.0 --index-url https://download.pytorc
 COPY configs/ configs/
 COPY src/ src/
 COPY app.py .
+COPY .streamlit/ .streamlit/
 
 EXPOSE 8501
 HEALTHCHECK CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health')"

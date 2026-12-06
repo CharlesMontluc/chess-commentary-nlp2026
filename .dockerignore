@@ -4,4 +4,5 @@
 !configs/
 !src/
 !app.py
+!.streamlit/
 **/__pycache__
