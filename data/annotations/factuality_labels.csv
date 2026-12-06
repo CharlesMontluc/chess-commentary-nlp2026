@@ -7,7 +7,7 @@ human,game_60425,27,white,0,correct,"""!!"" overstated: best move, but nothing b
 human,game_61640,58,black,0,correct,understatement: real blunder (1059 cp)
 human,game_24047,23,black,0,correct,?? right; human's suggested f6 ≠ engine best gxh5
 retrieval,game_44892,19,white,0,correct,
-retrieval,game_47517,51,black,0,incorrect,retrieval: comment from another game ('double attack on the Q' doesn't apply here)
+retrieval,game_47517,51,black,0,incorrect,retrieval: comment from another game (the tactic it describes is not on this board)
 human,game_69823,21,white,0,incorrect,
 human,game_59284,12,white,0,incorrect,"human says blunder 'because of the next move'; engine: Rac1 best, position already lost (-8)"
 human,game_31429,3,black,0,incorrect,opening only
