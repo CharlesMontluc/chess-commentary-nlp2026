@@ -676,3 +676,48 @@ only runs, results and logs. Also fixed: `precision: auto` used emulated bf16 on
 Kaggle counts session time, whichever number of GPUs is busy. With Qwen and the small runs side
 by side, then the evaluations: one session of about 4.5-6 h, plus about 15 min of setup (clone,
 install, data, tests, downloads), well inside the 30 h weekly quota.
+
+## Hand labels of the factuality checker: rules and results
+105 claims labelled (15 per kind, human and retrieval comments), exported to
+`data/annotations/factuality_labels.csv` (ids and labels only); `results/checker_accuracy.md`.
+The rebuilt sheet (`python -m src.annotations rebuild`) is identical to the labelled one.
+
+**Labelling rules used:**
+- A quality word (or sign) is **correct if the move is at least that bad** (for praise: at least
+  that good). Understatements ("mistake" for a blunder) count as correct and are noted.
+- **Not a claim:** words inside a hypothetical, a variation or a conditional, a question about
+  another move, a negation ("not pinned"), or a statement about another named move (another
+  moment of the game, or another game for retrieved comments). These say nothing checkable
+  about the move played.
+- **Fork and pin:** a description of the board before the move counts (the checker looks at
+  both sides of the move).
+- **Notation:** only checks that the move is legal in the 3 positions the checker considers (as
+  the checker does); whether it is the move played, or annotations such as "+", is not judged.
+- Unsure (2): left out.
+
+**Results:** 35 of 103 decided labels are "not a claim" (34%): extraction is the main source of
+error, not verification. On the 68 real claims the checker agrees 95.6% of the time.
+- move_quality and notation: 0% extraction errors, 100% agreement (15/15 each).
+- check: 60% extraction errors (9/15), real claims 6/6.
+- mate: 43% (6/14), real claims 7/8; material: 50% (7/14), real claims 5/7.
+- fork: 47% (7/15), 8/8; pin: 40% (6/15), 9/9.
+- **When the checker says "correct" it is right 100% of the time (all kinds). When it says
+  "incorrect" for check, mate and material, the claim was almost never a real false claim:**
+  check 7/7 were not claims; mate 5 not a claim, 1 unsure, 1 in fact correct; material 4 not a
+  claim, 1 unsure, 2 in fact correct. So for these kinds a "false claim" mostly measures
+  extraction errors.
+- Groups of "not a claim" (from the comment contexts): hypothetical / variation / conditional
+  17; threats, plans, intentions or questions about another move 6; another move or another game
+  (retrieval) 6; negation or avoided event 4; general opening knowledge ("can lead to discovered
+  checks", "Legall's mate") 2.
+- From the notes: the +/-1000 cap turns a mate-in-3 blunder into a "mistake" (cp loss 130), so
+  "mistake"/"?!" were checked against the capped class (2 notes, understatements); "!!" is
+  checked as "!" (best move, nothing brilliant); suggested alternatives ("f6 was better") are not
+  checked; a "prevent mate" threat deeper than mate in 1 cannot be checked (unsure). The 3 real
+  claims the checker got wrong (mate 1, material 2) are a mate further away than it checks and
+  material won outside the 4-ply engine-line window.
+- Limits: 15 claims per kind, so the rates are rough (0 errors in 15 still allows up to about
+  20% at 95%). The sample is human and retrieval text: model comments may contain fewer
+  hypotheticals, so their extraction error rate may differ.
+- **Which kinds go in the main factuality metric: to be decided** (proposal in the review, metric
+  unchanged for now).
