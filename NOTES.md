@@ -721,3 +721,55 @@ error, not verification. On the 68 real claims the checker agrees 95.6% of the t
   hypotheticals, so their extraction error rate may differ.
 - **Which kinds go in the main factuality metric: to be decided** (proposal in the review, metric
   unchanged for now).
+
+## Reduced plan, final version (replaces the flan-t5-small ablations just above)
+Same as the reduced plan above (final Flan-T5 = sweep run 1, no more sweep runs because of the
+compute limit; Qwen 1 epoch in fp16 if safe, else fp32; decoding ablation; final models on the
+full test split; everything in `notebooks/kaggle_train.ipynb`), except **the ablations run on
+flan-t5-base**, the reported model:
+- 1 epoch, learning rate 3e-5 (the final model's), fp32, on a **fixed training subset**: random
+  training games (global seed) taken until their clean rows reach 15,000: 2,380 games, 15,001
+  clean rows (937 steps). `full`, `no_engine`, `no_concepts` and `full_lr1e-4` train on exactly
+  these rows (checked); `raw_data` on all raw rows of the same games, 18,827 rows (1,176 steps,
+  26% more, as raw vs clean on the full data: 68,605 vs 54,191). **Decision:** games are sampled,
+  not rows: 15,000 random rows touch 6,357 of the 8,484 training games, so "the raw rows of the
+  same games" would have been 58,094 rows, almost the whole raw set (`data.subset_rows`).
+- 5 runs (`base-1ep-15k_<name>`): full, no_engine, no_concepts, raw_data, and full_lr1e-4 (the
+  full model at learning rate 1e-4: a minimal learning-rate comparison).
+- Evaluated on the fixed random 3,000-row subset of the clean test split, paired bootstrap tests
+  of each against `base-1ep-15k_full`.
+
+**Limitations for the report** (replacing the flan-t5-small ones):
+- The final Flan-T5's learning rate (3e-5) was not selected: the sweep was stopped by the compute
+  limit after its first run. The only learning-rate evidence is full vs full_lr1e-4, at a 1-epoch,
+  15,000-row budget: 2 values instead of a 3-value sweep at 3 epochs on all data.
+- The ablations see 28% of the training rows for 1 epoch (937 steps vs 10,158 for the final
+  model): each factor's effect is measured on a short training, and may differ after full
+  training. Their learning rate was chosen for the full setup and reused (it can only favour
+  the full model).
+- raw_data trains on 26% more rows (same games, same epochs): the comparison mixes data quality
+  and amount, as the plan decided (same epochs, not same steps).
+- One seed per run: the paired tests cover the variation of the test rows, not of training.
+- 3,000 test rows for the ablations and the decoding comparison: wider intervals than the full
+  test split; distinct-n only compared within the same rows.
+- Flan-T5 (3 epochs, all data) vs Qwen (1 epoch, all data): different budgets, learning rates
+  and possibly precision.
+- Not run: drop vs truncate training data, decoding variants for Qwen.
+
+**Estimated GPU time on a T4** (not measured; read `sec_per_step` in the logs early, about 10
+steps after each model loads, and correct; fp32 flan-t5-base assumed at 1.5-2.5 s/step, against
+1.17 s/step measured on Colab in bf16):
+
+| job | steps or rows | estimate |
+|---|---|---:|
+| Qwen, 1 epoch, fp16 (fp32) | 3,386 steps + validation | 1.2-1.7 h (2.2-3.3 h) |
+| 5 flan-t5-base ablations, 1 epoch | 4 x 937 + 1,176 = 4,924 steps + validation | 2.9-4.2 h in all |
+| ablation evaluation | 5 models x 3,000 rows | 0.6-0.9 h |
+| decoding evaluation | 3 decodings x 3,000 rows | 0.4-0.6 h |
+| final evaluation | 2 models x 12,561 rows | 1-1.5 h |
+
+Kaggle counts session time: with both T4s busy (Qwen and the ablations side by side, then the
+evaluations, one at a time, as soon as their models are ready) one session of about 4.5-7 h plus
+about 15 min of setup, inside one 11-h session and the 30-h weekly quota. Disk: five
+flan-t5-base best/ (about 1 GB each), the final run (1 GB) and two last/ while training (2.8 GB
+each) are about 13 GB at the peak, under Kaggle's 20 GB for /kaggle/working.
