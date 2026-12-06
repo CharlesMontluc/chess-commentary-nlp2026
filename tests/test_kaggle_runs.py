@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from src.kaggle_runs import find_data, restore_runs, run_progress
+from src.kaggle_runs import DATA_FILES, find_archive, find_checkpoint, find_data_files, restore_runs, run_progress
 
 
 def make_run(folder, steps=(), done=False, last=False):
@@ -42,17 +42,42 @@ def test_progress_and_most_advanced_copy_wins(tmp_path):
     assert not (work / uploaded.name).exists()  # an uploaded run (not in a runs/ folder) is not restored
 
 
-def test_find_data_archive_or_unpacked_folder(tmp_path):
+def test_find_data_files_wherever_kaggle_unpacked_them(tmp_path):
+    root = tmp_path / "input"
     with pytest.raises(FileNotFoundError):
-        find_data(tmp_path)
-    (tmp_path / "a").mkdir()
-    (tmp_path / "a" / "colab_data.tar.gz").write_text("x")
-    assert find_data(tmp_path) == tmp_path / "a" / "colab_data.tar.gz"
-    unpacked = tmp_path / "b" / "data"
-    for f in ("engine_features.parquet", "truncate/train.parquet", "drop/val.parquet"):
-        (unpacked / f).parent.mkdir(parents=True, exist_ok=True)
-        (unpacked / f).write_text("x")
-    assert find_data(tmp_path) == unpacked  # the unpacked folder is preferred
+        find_data_files(root)
+    data = root / "chess-commentary-data"
+    for rel in DATA_FILES:  # engine features at the top, the parquet files one level deeper
+        f = data / rel if "/" not in rel else data / "colab_data" / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("x")
+    (root / "kaggle-train" / "results" / "predictions").mkdir(parents=True)
+    (root / "kaggle-train" / "results" / "predictions" / "engine_features.parquet").write_text("output")
+    found = find_data_files(root)
+    assert set(found) == set(DATA_FILES) and len(DATA_FILES) == 7
+    assert found["engine_features.parquet"] == data / "engine_features.parquet"  # not the output copy
+    assert found["drop/val.parquet"] == data / "colab_data" / "drop" / "val.parquet"
+    (data / "colab_data" / "truncate" / "test.parquet").unlink()
+    with pytest.raises(FileNotFoundError, match="truncate/test.parquet"):
+        find_data_files(root)
+    assert find_archive(root) is None
+    (root / "colab_data.tar.gz").write_text("x")
+    assert find_archive(root) == root / "colab_data.tar.gz"
+
+
+def test_find_checkpoint_by_model_config(tmp_path):
+    root = tmp_path / "input"
+
+    def model(folder, d_model):
+        folder.mkdir(parents=True)
+        (folder / "model.safetensors").write_text("x")
+        (folder / "config.json").write_text(json.dumps({"model_type": "t5", "d_model": d_model}))
+
+    model(root / "kaggle-train" / "runs" / "base-1ep-15k_full" / "best", 768)  # our own output: skipped
+    model(root / "other" / "small", 512)                                       # flan-t5-small: not base
+    assert find_checkpoint(root) is None
+    model(root / "chess-flan-t5-run1", 768)                                    # best/ files at the top
+    assert find_checkpoint(root) == root / "chess-flan-t5-run1"
 
 
 def test_queue_uses_each_gpu_once_at_a_time_and_falls_back(tmp_path):
@@ -85,23 +110,6 @@ def test_queue_does_not_start_jobs_without_time_left(tmp_path):
     codes = run_queue([Job("x", [sys.executable, "-c", "pass"])], ["0"], tmp_path, lambda: 0.2, poll=0.05,
                       echo=lambda _: None)
     assert codes == {"x": None} and not (tmp_path / "x.log").exists()
-
-
-def test_find_run_by_name_or_by_config(tmp_path):
-    from src.kaggle_runs import find_run
-
-    for folder, model, lr in (("flan-t5-base_lr3e-05", "google/flan-t5-base", 3e-5), ("renamed", "google/flan-t5-base", 3e-5),
-                              ("other", "google/flan-t5-small", 3e-4)):
-        run = tmp_path / "input" / folder / "x"
-        (run / "best").mkdir(parents=True)
-        (run / "best" / "config.json").write_text("{}")
-        (run / "config.json").write_text(json.dumps({"model": model, "learning_rate": lr}))
-    (tmp_path / "input" / "flan-t5-base_lr3e-05" / "x").rename(tmp_path / "input" / "flan-t5-base_lr3e-05" / "flan-t5-base_lr3e-05")
-    assert find_run(tmp_path / "input", "flan-t5-base_lr3e-05").name == "flan-t5-base_lr3e-05"
-    import shutil
-    shutil.rmtree(tmp_path / "input" / "flan-t5-base_lr3e-05")
-    assert find_run(tmp_path / "input", "flan-t5-base_lr3e-05") == tmp_path / "input" / "renamed" / "x"
-    assert find_run(tmp_path / "input", "flan-t5-large_lr3e-05") is None
 
 
 def test_queue_waits_for_ready_jobs_and_keeps_a_group_serial(tmp_path):

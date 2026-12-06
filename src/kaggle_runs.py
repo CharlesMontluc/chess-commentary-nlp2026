@@ -19,19 +19,50 @@ from typing import Callable
 NONFINITE_EXIT = 3  # = src.train.NONFINITE_EXIT (not imported: this module must not load torch)
 PROGRESS = ("run ", "step ", "done", "time limit", "NOT FINITE", "val sample", "Traceback", "Error", "error",
             "LoRA", "fp16", "rescored")
-DATA_FILES = ("engine_features.parquet", "truncate/train.parquet", "drop/val.parquet")
+DATA_FILES = ("engine_features.parquet",
+              *(f"{mode}/{split}.parquet" for mode in ("truncate", "drop") for split in ("train", "val", "test")))
+OUTPUT_PARTS = {"runs", "results", "logs", "last", "last.old"}  # folders of this notebook's own outputs
 
 
-def find_data(input_root: Path) -> Path:
-    """The processed data among the inputs: the archive colab_data.tar.gz, or the folder it
-    was unpacked into (Kaggle may unpack uploaded archives)."""
-    for folder in sorted(p.parent for p in input_root.rglob("engine_features.parquet")):
-        if all((folder / f).exists() for f in DATA_FILES):
+def _from_notebook_output(path: Path, input_root: Path) -> bool:
+    return bool(OUTPUT_PARTS & set(path.relative_to(input_root).parts[:-1]))
+
+
+def find_data_files(input_root: Path) -> dict[str, Path]:
+    """Where each processed data file (path under data/processed) is among the inputs, found by
+    searching (Kaggle may unpack an uploaded archive in its own layout): engine_features.parquet
+    by name, <mode>/<split>.parquet by name and parent folder. Raises if one is missing."""
+    found, missing = {}, []
+    for rel in DATA_FILES:
+        name, parent = Path(rel).name, Path(rel).parent.name
+        hits = sorted(p for p in input_root.rglob(name)
+                      if (not parent or p.parent.name == parent) and not _from_notebook_output(p, input_root))
+        if hits:
+            found[rel] = hits[0]
+        else:
+            missing.append(rel)
+    if missing:
+        raise FileNotFoundError(f"not found under {input_root}: {missing}")
+    return found
+
+
+def find_archive(input_root: Path) -> Path | None:
+    """The data archive colab_data.tar.gz, if it was uploaded without being unpacked."""
+    return next(iter(sorted(input_root.rglob("colab_data.tar.gz"))), None)
+
+
+def find_checkpoint(input_root: Path, model_type: str = "t5", d_model: int = 768) -> Path | None:
+    """An uploaded model folder (model.safetensors + config.json), found by its model config:
+    by default a T5 with d_model 768 = flan-t5-base (the final Flan-T5, sweep run 1). Folders of
+    this notebook's own outputs (runs/, which hold flan-t5-base ablations too) are skipped."""
+    for weights in sorted(input_root.rglob("model.safetensors")):
+        folder = weights.parent
+        if _from_notebook_output(weights, input_root) or not (folder / "config.json").exists():
+            continue
+        cfg = json.loads((folder / "config.json").read_text())
+        if cfg.get("model_type") == model_type and cfg.get("d_model") == d_model:
             return folder
-    archives = sorted(input_root.rglob("colab_data.tar.gz"))
-    if archives:
-        return archives[0]
-    raise FileNotFoundError(f"no colab_data.tar.gz nor unpacked data under {input_root}")
+    return None
 
 
 def run_progress(run: Path) -> float:
@@ -46,7 +77,7 @@ def run_progress(run: Path) -> float:
 def restore_runs(input_root: Path, runs_dir: Path) -> dict[str, Path]:
     """Copy every run folder found under `input_root` in a `runs/` folder (the output of an
     earlier version of the notebook: a folder with a config.json and a run's files) into
-    `runs_dir`. Runs uploaded as datasets (not in a `runs/` folder) are left to `find_run`. When several inputs hold the same run, the most advanced copy wins.
+    `runs_dir`. Models uploaded as datasets (not in a `runs/` folder) are left to `find_checkpoint`. When several inputs hold the same run, the most advanced copy wins.
     Runs already in `runs_dir` are left alone. Returns {run name: copied from}."""
     found: dict[str, Path] = {}
     for config in input_root.rglob("config.json"):
@@ -61,22 +92,6 @@ def restore_runs(input_root: Path, runs_dir: Path) -> dict[str, Path]:
             shutil.copytree(source, runs_dir / name)
             restored[name] = source
     return restored
-
-
-def find_run(input_root: Path, run_name: str) -> Path | None:
-    """A finished run uploaded as a dataset (e.g. the final Flan-T5 run from Google Drive): the
-    folder holding best/ and the run's config.json, found by the run name (folder name) or, if
-    Kaggle renamed the folder, by the model and learning rate in its config.json."""
-    candidates = [p.parent.parent for p in input_root.rglob("best/config.json") if (p.parent.parent / "config.json").exists()]
-    for run in candidates:
-        if run.name == run_name:
-            return run
-    model, _, lr = run_name.partition("_lr")
-    for run in candidates:
-        cfg = json.loads((run / "config.json").read_text())
-        if cfg.get("model", "").split("/")[-1] == model and f"{cfg.get('learning_rate'):g}" == lr:
-            return run
-    return None
 
 
 @dataclass

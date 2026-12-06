@@ -773,3 +773,14 @@ evaluations, one at a time, as soon as their models are ready) one session of ab
 about 15 min of setup, inside one 11-h session and the 30-h weekly quota. Disk: five
 flan-t5-base best/ (about 1 GB each), the final run (1 GB) and two last/ while training (2.8 GB
 each) are about 13 GB at the peak, under Kaggle's 20 GB for /kaggle/working.
+- **Kaggle inputs as uploaded:** `chess-commentary-data` (Kaggle unpacked `colab_data.tar.gz`:
+  `engine_features.parquet` at the top, the parquet files in sub-folders) and `chess-flan-t5-run1`
+  (only the files of run 1's `best/`). The notebook searches the inputs instead of assuming paths:
+  each of the 7 data files by name (and mode folder), linked into `data/processed/`; the final
+  Flan-T5 as the folder whose `model.safetensors` has a T5 `config.json` with d_model 768
+  (flan-t5-base), skipping the notebook's own outputs (its `runs/` hold flan-t5-base ablations
+  too). It prints what it found. The upload has no run `config.json`, so the run settings are
+  rebuilt from `training` with learning rate 3e-5 (what run 1 used: both input blocks, 256/128
+  tokens, batch 16); the run's own config.json and val_metrics stay on Drive. Rehearsed locally
+  on a copy of this layout (with the Hub flan-t5-base standing in for run 1): files found, the
+  ablation output skipped, predictions generated and cached under `flan-t5-base_lr3e-05`.
