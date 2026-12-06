@@ -143,18 +143,33 @@ def test_each_ablation_changes_one_factor_of_the_full_model():
     config = load_config()
     training, ablations = config["training"], config["ablations"]
     full = ablation_config(training, ablations, "full")
-    budget = {"model": "google/flan-t5-small", "learning_rate": 3e-4, "epochs": 1, "run_name": "small-1ep_full"}
+    budget = {"learning_rate": 3e-5, "epochs": 1, "run_name": "base-1ep-15k_full",
+              "data": {**training["data"], "subset_rows": 15000}}
     assert {k for k in full if full[k] != training.get(k)} == set(budget)
-    assert all(full[k] == v for k, v in budget.items())
+    assert all(full[k] == v for k, v in budget.items()) and full["model"] == "google/flan-t5-base"
     expected = {"no_engine": {"inputs": {"engine_features": False, "concepts": True}},
                 "no_concepts": {"inputs": {"engine_features": True, "concepts": False}},
-                "raw_data": {"data": {**training["data"], "clean": False}}}
+                "raw_data": {"data": {**full["data"], "clean": False}},  # keeps the subset
+                "full_lr1e-4": {"learning_rate": 1e-4}}
     assert set(ablations["runs"]) == {"full", *expected}
     for name, change in expected.items():
         cfg = ablation_config(training, ablations, name)
-        assert cfg["run_name"] == f"small-1ep_{name}"
+        assert cfg["run_name"] == f"base-1ep-15k_{name}"
         assert {k: cfg[k] for k in cfg if cfg[k] != full.get(k) and k != "run_name"} == change
-    assert training["data"]["clean"] and training["inputs"]["concepts"]  # the base config is not modified
+    assert training["data"]["clean"] and training["data"]["subset_rows"] is None  # the base config is not modified
+
+
+def test_subset_games_reach_the_row_count_with_whole_games():
+    import pandas as pd
+
+    from src.train import subset_games
+
+    rows = pd.DataFrame({"game_id": [f"g{i}" for i in range(50) for _ in range(i % 5 + 1)]})  # 1-5 rows per game
+    games = subset_games(rows, 40, seed=42)
+    n = rows["game_id"].isin(games).sum()
+    assert 40 <= n < 45  # whole games, stops at the first game that reaches the count
+    assert games == subset_games(rows.sample(frac=1, random_state=0), 40, seed=42)  # row order does not matter
+    assert games != subset_games(rows, 40, seed=43)
 
 
 def test_ablations_need_the_learning_rate_and_a_known_name():

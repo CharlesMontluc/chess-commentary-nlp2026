@@ -73,12 +73,28 @@ def load_model(source: str | Path, cfg: dict, trainable: bool = True):
 # ---------------------------------------------------------------------------
 
 
+def subset_games(clean_rows: pd.DataFrame, n_rows: int, seed: int) -> set:
+    """Random training games (fixed seed) taken in turn until their clean rows reach n_rows:
+    the games of a training subset. Sampling games, not rows, lets the raw-data run use the raw
+    rows of the same games (rows would touch most games)."""
+    games = np.random.default_rng(seed).permutation(np.sort(clean_rows["game_id"].unique()))
+    counts = clean_rows.groupby("game_id").size().reindex(games).to_numpy()
+    return set(games[:int(np.searchsorted(np.cumsum(counts), n_rows)) + 1])
+
+
 def load_rows(split: str, cfg: dict, config: dict) -> pd.DataFrame:
-    """The examples of a split (with engine features), as set in the training config."""
+    """The examples of a split (with engine features), as set in the training config.
+    data.subset_rows (train only): the rows of a fixed random set of games, chosen on the clean
+    rows of the mode with the global seed, so every run with it trains on the same games."""
     data = cfg["data"]
     clean = True if split == "val" else data["clean"]  # validation is always the clean rows
     mode = data["val_mode"] if split == "val" else data["mode"]
-    rows = load_examples(split, clean=clean, mode=mode, config=config, features=load_features(config))
+    features = load_features(config)
+    rows = load_examples(split, clean=clean, mode=mode, config=config, features=features)
+    if split == "train" and data.get("subset_rows"):
+        clean_rows = rows if clean else load_examples(split, clean=True, mode=mode, config=config, features=features)
+        rows = rows[rows["game_id"].isin(subset_games(clean_rows, data["subset_rows"], config["seed"]))]
+        rows = rows.reset_index(drop=True)
     return rows.iloc[:cfg["limit_val"] if split == "val" else cfg["limit_train"]].reset_index(drop=True)
 
 

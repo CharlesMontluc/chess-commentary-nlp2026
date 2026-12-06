@@ -68,6 +68,7 @@ training:                 # src/train.py (seq2seq fine-tuning, Flan-T5)
   output_dir: models      # on Colab: a Google Drive folder (--output-dir), so runs survive a disconnect
   data:
     mode: truncate        # long_comments mode of the training data (ablation: drop)
+    subset_rows: null     # train on the games of a fixed random subset (ablations); null = all rows
     clean: true           # train on clean rows only (ablation: false = raw)
     val_mode: drop        # validation = clean val of this mode, the same for every run (mirrors the test set)
   inputs:                 # src/inputs.py (ablations: set one to false)
@@ -97,10 +98,12 @@ training:                 # src/train.py (seq2seq fine-tuning, Flan-T5)
 
 ablations:                # python -m src.train --ablation <name> (notebooks/kaggle_train.ipynb)
                           # each run = `training` + the keys below + its own change (nested keys merged)
-  model: google/flan-t5-small  # reduced plan (compute limit): ablations on the small model
-  learning_rate: 3.0e-4   # standard for t5-small with AdamW (not tuned)
+  learning_rate: 3.0e-5   # the final Flan-T5's (sweep run 1); flan-t5-base as in `training`
   epochs: 1
-  run_prefix: small-1ep   # run folders: <run_prefix>_<name>
+  data:
+    subset_rows: 15000    # training subset: random games (global seed) up to 15,000 clean rows (2,380 games,
+                          # 15,001 rows); raw_data = all raw rows of the same games (18,827)
+  run_prefix: base-1ep-15k  # run folders: <run_prefix>_<name>
   runs:                   # one factor at a time against the full model (clean, truncate, both input blocks)
     full: {}              # the reference of the paired tests
     no_engine:
@@ -109,6 +112,8 @@ ablations:                # python -m src.train --ablation <name> (notebooks/kag
       inputs: {concepts: false}
     raw_data:
       data: {clean: false}
+    full_lr1e-4:          # the full model at the other learning rate (minimal learning-rate comparison)
+      learning_rate: 1.0e-4
 
 training_qwen:            # python -m src.train --section training_qwen
                           # only these keys differ from `training`: same data, inputs, validation,
