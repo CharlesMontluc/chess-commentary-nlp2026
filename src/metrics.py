@@ -137,10 +137,10 @@ def empty_pairs(hyps: Sequence[str], refs: Sequence[str]) -> np.ndarray:
 def bertscore_f1(hyps: Sequence[str], refs: Sequence[str], model_type: str, batch_size: int = 64) -> np.ndarray:
     """Sentence-level BERTScore F1 (rescaled with the baseline, so ~0 = unrelated text).
 
-    An empty text (e.g. a sampled comment that ends at once) gets a raw score of 0, the rule
-    of bert_score itself ("Empty candidate sentence detected; setting raw BERTscores to 0"),
-    rescaled like the others: (0 - b) / (1 - b). It is applied here because bert_score's own
-    path for empty texts fails with transformers 5; the other rows are scored as before."""
+    An empty text (e.g. a sampled comment that ends at once) scores 0, i.e. like unrelated text
+    (decision; bert_score's own rule, raw 0, would give (0 - b) / (1 - b) = -4.9 after rescaling,
+    and its code path for empty texts fails with transformers 5). The number of empty comments
+    is reported (empty_rate). The other rows are scored as before."""
     import torch
     from bert_score import BERTScorer
 
@@ -149,8 +149,7 @@ def bertscore_f1(hyps: Sequence[str], refs: Sequence[str], model_type: str, batc
                         device=device)
     hyps, refs = list(hyps), list(refs)
     empty = empty_pairs(hyps, refs)
-    base = float(scorer.baseline_vals[2])  # baseline of F1
-    f1 = np.full(len(hyps), (0.0 - base) / (1.0 - base))
+    f1 = np.zeros(len(hyps))
     keep = np.flatnonzero(~empty)
     if len(keep):
         f1[keep] = scorer.score([hyps[i] for i in keep], [refs[i] for i in keep])[2].numpy()
