@@ -22,6 +22,7 @@ def make_run(folder, steps=(), done=False, last=False):
 
 
 def test_progress_and_most_advanced_copy_wins(tmp_path):
+    uploaded = make_run(tmp_path / "input" / "flan-run1" / "flan-t5-base_lr3e-05", steps=[10158], done=True)
     inputs, work = tmp_path / "input", tmp_path / "working" / "runs"
     work.mkdir(parents=True)
     make_run(inputs / "v1" / "runs" / "qwen", steps=[50, 500], last=True)
@@ -38,6 +39,7 @@ def test_progress_and_most_advanced_copy_wins(tmp_path):
     assert (work / "qwen" / "last" / "state.pt").exists() and "1000" in (work / "qwen" / "log.jsonl").read_text()
     assert not (work / "last").exists()  # last/ inside a run is not taken for a run
     assert restore_runs(inputs, work) == {}  # runs already in working are left alone
+    assert not (work / uploaded.name).exists()  # an uploaded run (not in a runs/ folder) is not restored
 
 
 def test_find_data_archive_or_unpacked_folder(tmp_path):
@@ -100,3 +102,24 @@ def test_find_run_by_name_or_by_config(tmp_path):
     shutil.rmtree(tmp_path / "input" / "flan-t5-base_lr3e-05")
     assert find_run(tmp_path / "input", "flan-t5-base_lr3e-05") == tmp_path / "input" / "renamed" / "x"
     assert find_run(tmp_path / "input", "flan-t5-large_lr3e-05") is None
+
+
+def test_queue_waits_for_ready_jobs_and_keeps_a_group_serial(tmp_path):
+    import sys
+
+    from src.kaggle_runs import Job, run_queue
+
+    flag = tmp_path / "trained"
+    train = Job("train", [sys.executable, "-c", f"import time; time.sleep(0.4); open({str(flag)!r}, 'w')"])
+    e1 = Job("eval_after_train", lambda: [sys.executable, "-c", f"print('done', {flag.exists()})"], ready=flag.exists,
+             group="eval")  # command built at launch, when the training has finished
+    e2 = Job("eval_now", [sys.executable, "-c", "import time; time.sleep(0.4)"], group="eval")
+    late = Job("needs_hours", [sys.executable, "-c", "pass"], min_hours=10)
+    never = Job("never_ready", [sys.executable, "-c", "pass"], ready=lambda: False)
+    lines = []
+    codes = run_queue([e1, train, e2, late, never], ["0", "1", "2"], tmp_path, lambda: 5.0, poll=0.1,
+                      echo=lines.append)
+    assert codes == {"train": 0, "eval_now": 0, "eval_after_train": 0, "needs_hours": None, "never_ready": None}
+    starts = [line.split(" start ")[1].split(":")[0] for line in lines if " start " in line]
+    assert starts == ["train", "eval_now", "eval_after_train"]  # eval_now first: e1 waits for training
+    assert "done True" in (tmp_path / "eval_after_train.log").read_text()
