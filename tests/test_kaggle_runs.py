@@ -51,3 +51,52 @@ def test_find_data_archive_or_unpacked_folder(tmp_path):
         (unpacked / f).parent.mkdir(parents=True, exist_ok=True)
         (unpacked / f).write_text("x")
     assert find_data(tmp_path) == unpacked  # the unpacked folder is preferred
+
+
+def test_queue_uses_each_gpu_once_at_a_time_and_falls_back(tmp_path):
+    import sys
+
+    from src.kaggle_runs import Job, run_queue
+
+    def job(name, code, seconds=0.3):
+        script = (f"import os, time; print('run', '{name}', 'gpu', os.environ['CUDA_VISIBLE_DEVICES'], 'hours', '{{hours}}');"
+                  f"time.sleep({seconds}); print('done'); raise SystemExit({code})")
+        return Job(name, [sys.executable, "-c", script])
+
+    qwen = job("qwen", 3)
+    qwen.fallback = job("qwen_fp32", 0)
+    lines = []
+    codes = run_queue([qwen, job("a", 0), job("b", 1), job("c", 0)], ["0", "1"], tmp_path, lambda: 5.0,
+                      poll=0.1, echo=lines.append)
+    assert codes == {"qwen": 3, "a": 0, "qwen_fp32": 0, "b": 1, "c": 0}
+    assert "hours 5.000" in (tmp_path / "a.log").read_text()  # the time left replaced {hours}
+    starts = [line for line in lines if " start " in line]
+    assert starts[0].startswith("[gpu 0] start qwen") and starts[1].startswith("[gpu 1] start a")
+    assert any("qwen_fp32: run qwen_fp32 gpu" in line for line in lines)  # progress lines are echoed
+
+
+def test_queue_does_not_start_jobs_without_time_left(tmp_path):
+    import sys
+
+    from src.kaggle_runs import Job, run_queue
+
+    codes = run_queue([Job("x", [sys.executable, "-c", "pass"])], ["0"], tmp_path, lambda: 0.2, poll=0.05,
+                      echo=lambda _: None)
+    assert codes == {"x": None} and not (tmp_path / "x.log").exists()
+
+
+def test_find_run_by_name_or_by_config(tmp_path):
+    from src.kaggle_runs import find_run
+
+    for folder, model, lr in (("flan-t5-base_lr3e-05", "google/flan-t5-base", 3e-5), ("renamed", "google/flan-t5-base", 3e-5),
+                              ("other", "google/flan-t5-small", 3e-4)):
+        run = tmp_path / "input" / folder / "x"
+        (run / "best").mkdir(parents=True)
+        (run / "best" / "config.json").write_text("{}")
+        (run / "config.json").write_text(json.dumps({"model": model, "learning_rate": lr}))
+    (tmp_path / "input" / "flan-t5-base_lr3e-05" / "x").rename(tmp_path / "input" / "flan-t5-base_lr3e-05" / "flan-t5-base_lr3e-05")
+    assert find_run(tmp_path / "input", "flan-t5-base_lr3e-05").name == "flan-t5-base_lr3e-05"
+    import shutil
+    shutil.rmtree(tmp_path / "input" / "flan-t5-base_lr3e-05")
+    assert find_run(tmp_path / "input", "flan-t5-base_lr3e-05") == tmp_path / "input" / "renamed" / "x"
+    assert find_run(tmp_path / "input", "flan-t5-large_lr3e-05") is None

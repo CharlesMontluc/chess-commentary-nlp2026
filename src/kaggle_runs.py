@@ -8,9 +8,17 @@ again holds every run.
 """
 
 import json
+import os
 import shutil
+import subprocess
+import time
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
+NONFINITE_EXIT = 3  # = src.train.NONFINITE_EXIT (not imported: this module must not load torch)
+PROGRESS = ("run ", "step ", "done", "time limit", "NOT FINITE", "val sample", "Traceback", "Error", "error",
+            "LoRA", "fp16", "rescored")
 DATA_FILES = ("engine_features.parquet", "truncate/train.parquet", "drop/val.parquet")
 
 
@@ -52,3 +60,71 @@ def restore_runs(input_root: Path, runs_dir: Path) -> dict[str, Path]:
             shutil.copytree(source, runs_dir / name)
             restored[name] = source
     return restored
+
+
+def find_run(input_root: Path, run_name: str) -> Path | None:
+    """A finished run uploaded as a dataset (e.g. the final Flan-T5 run from Google Drive): the
+    folder holding best/ and the run's config.json, found by the run name (folder name) or, if
+    Kaggle renamed the folder, by the model and learning rate in its config.json."""
+    candidates = [p.parent.parent for p in input_root.rglob("best/config.json") if (p.parent.parent / "config.json").exists()]
+    for run in candidates:
+        if run.name == run_name:
+            return run
+    model, _, lr = run_name.partition("_lr")
+    for run in candidates:
+        cfg = json.loads((run / "config.json").read_text())
+        if cfg.get("model", "").split("/")[-1] == model and f"{cfg.get('learning_rate'):g}" == lr:
+            return run
+    return None
+
+
+@dataclass
+class Job:
+    """One command of the queue. "{hours}" in the command is replaced, at launch, by the time
+    left in the session. `fallback` runs instead when the command stops on non-finite numbers."""
+    name: str
+    cmd: list[str]
+    fallback: "Job | None" = None
+
+
+def run_queue(jobs: list[Job], gpus: list[str], log_dir: Path, hours_left: Callable[[], float],
+              min_hours: float = 0.5, poll: float = 30.0, echo: Callable[[str], None] = print) -> dict[str, int | None]:
+    """Run the jobs, at most one per GPU at a time (CUDA_VISIBLE_DEVICES), in the given order.
+    Returns {job name: exit code}; None for jobs not started because the session time ran out."""
+    log_dir.mkdir(parents=True, exist_ok=True)
+    pending, running, codes = list(jobs), {}, {}
+    while pending or running:
+        for gpu in gpus:
+            if gpu in running or not pending:
+                continue
+            if hours_left() < min_hours:
+                for job in pending:
+                    codes[job.name] = None
+                    echo(f"not started (time is up for this session): {job.name}")
+                pending = []
+                break
+            job = pending.pop(0)
+            cmd = [c.replace("{hours}", f"{hours_left():.3f}") for c in job.cmd]
+            log = open(log_dir / f"{job.name}.log", "a")
+            proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT,
+                                    env={**os.environ, "CUDA_VISIBLE_DEVICES": gpu, "PYTHONUNBUFFERED": "1"})
+            running[gpu] = (job, proc, log, log.tell())  # echo only what this run writes
+            echo(f"[gpu {gpu}] start {job.name}: {' '.join(cmd)}")
+        time.sleep(poll)
+        for gpu, (job, proc, log, offset) in list(running.items()):
+            code = proc.poll()  # before reading the log, so the last lines of a finished job are read
+            data = (log_dir / f"{job.name}.log").read_bytes()
+            for line in data[offset:].decode(errors="replace").replace("\r", "\n").splitlines():
+                if line.strip().startswith(PROGRESS):
+                    echo(f"[gpu {gpu}] {job.name}: {line.strip()}")
+            running[gpu] = (job, proc, log, len(data))
+            if code is None:
+                continue
+            log.close()
+            del running[gpu]
+            codes[job.name] = code
+            echo(f"[gpu {gpu}] {job.name} ended with exit code {code}")
+            if code == NONFINITE_EXIT and job.fallback is not None:
+                echo(f"{job.name}: not finite, queued {job.fallback.name}")
+                pending.insert(0, job.fallback)
+    return codes
