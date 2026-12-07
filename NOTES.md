@@ -978,17 +978,68 @@ comparison (1 epoch, one seed).
   the v5 cache).
 - Notebook: `RUN_B = True` (no training, no runs restored, finished reports skipped).
 
+## Run B: results (`results/kaggle_b/`)
+- Kaggle run B finished (both jobs exit 0). Downloaded with the kaggle CLI: `runs.md` (empty:
+  no training), `results/`, `logs/`. Files byte-identical to version 5 (restored on Kaggle) are
+  not copied again; the predictions are git-ignored as before.
+- **Decoding comparison, 3,000-row subset** (`decoding_b_subset3000.md`, paired against greedy):
+
+  | decoding | false-claim rate | vs greedy (paired) | distinct-2 | x greedy | qualifies |
+  |---|---:|---|---:|---:|---|
+  | greedy | 8.6 | reference | 6.7 | 1.0 | no |
+  | greedy_nr3 | 9.1 | +0.5 [+0.2, +0.9], p=0.006 | 12.8 | 1.9 | no |
+  | greedy_nr3_rp1.2 | 11.0 | +2.5 [+1.8, +3.2], p<0.001 | 12.7 | 1.9 | no |
+  | beam4_nr3 | 25.3 | +16.8 [+14.9, +18.6], p<0.001 | 20.6 | 3.05 | yes |
+
+  The floor is 3 x 6.74 = 20.2; beam4_nr3 (20.6) is the only variant above it, so **the rule
+  chose beam4_nr3** (`decoding_choice.json`). It passes by a small margin and is by far the
+  least factual of the four.
+- **Full test split, beam4_nr3 vs greedy** (12,561 rows). The paired test is
+  `beam4_nr3_vs_greedy.md`, recomputed on CPU from the cached predictions
+  (`python -m src.compare_cached`): same scoring code and seed, no generation. Greedy's numbers
+  there are identical to version 5's.
+
+  | metric | greedy | beam4_nr3 | difference [95% CI] |
+  |---|---:|---:|---|
+  | claim precision | 83.3 | 62.8 | -20.6 [-21.8, -19.4] |
+  | false-claim rate | 7.9 | 25.7 | +17.8 [+17.0, +18.6] |
+  | claim coverage | 43.2 | 60.7 | +17.5 [+16.5, +18.7] |
+  | verified true | 22.5 | 15.4 | -7.0 [-7.6, -6.4] |
+  | distinct-2 | 6.9 | 21.0 | +14.1 [+13.5, +14.8] |
+  | length (words) | 18.9 | 11.3 | -7.5 [-7.8, -7.3] |
+  | chrF | 11.6 | 11.1 | -0.5 [-0.6, -0.4] |
+  | BERTScore | 9.1 | 16.2 | +7.1 [+6.8, +7.4] |
+  | BLEU | 0.8 | 2.0 | +1.3 [+1.1, +1.4] |
+
+  All p < 0.001 except copy rate (0.0 for both).
+- **Reading:**
+  - The false claims are move-quality judgements: move-quality precision falls from 81.4 to 43.4
+    while notation precision stays at 96.
+  - Beam search makes shorter comments that state a judgement more often (coverage +17.5) and get
+    it wrong more often. This is worst in the opening: false-claim rate 33.8% for moves <= 10,
+    against 3.8% for greedy.
+  - The comments are more varied (distinct-2 x3) and closer to the human ones by BERTScore,
+    BLEU and ROUGE-L, but chrF is slightly lower.
+  - greedy_nr3 almost doubles distinct-2 for +0.5 points of false-claim rate, but it is below
+    the 3x floor.
+- **Applied as decided** (the rule was fixed before the results):
+  - the demo's default decoding is `demo.decoding: beam4_nr3`;
+  - the error-analysis sample was rebuilt from run B's beam4_nr3 predictions (no labels yet).
+  - The report must show greedy next to it: the rule's diversity floor cost 17.8 points of
+    false-claim rate. Going back is one config line (`demo.decoding: null`) and one `sample --force`.
+
 ## Error analysis tool (`src/error_analysis.py`, `tools/error_app.py`)
 - **Sample: 120 test rows of the final Flan-T5.**
   - 60 random rows, drawn first with the global seed. They don't depend on the model, so any
     decoding gets the same random rows.
   - 60 rows among the others where the checker finds at least one false move-quality or
-    notation claim (the false-claim rate's definition; 989 of 12,561 greedy comments).
+    notation claim (the false-claim rate's definition): 3,223 of 12,561 beam4_nr3 comments
+    (989 with greedy).
   - The 120 rows are shuffled, so the half is not visible from the order; the checker's colours
     still show it.
-  - Until run B finishes: greedy from version 5. To label the chosen decoding instead, rebuild
-    with `--model "flan-t5-base_lr3e-05[<decoding>]" --predictions-dir <run B predictions> --force`.
-    This must happen before labelling starts: labels belong to the comments they were given for.
+  - Built from greedy (version 5) at first; after run B, rebuilt from the chosen decoding
+    (`flan-t5-base_lr3e-05[beam4_nr3]`, `results/kaggle_b/predictions`) before any label: labels
+    belong to the comments they were given for. The random half is the same rows as before.
 - **Shown:**
   - both boards, from the mover's side;
   - the engine data (move class, cp loss, best move, engine line, material, forks, pins);
