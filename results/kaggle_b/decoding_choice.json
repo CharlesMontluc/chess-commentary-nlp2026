@@ -1,0 +1,27 @@
+{
+ "chosen": "beam4_nr3",
+ "distinct_2_floor": 0.2023457864628987,
+ "rule": "distinct-2 >= 3.0 x greedy's, then the lowest false-claim rate; else greedy",
+ "decodings": {
+  "greedy": {
+   "distinct_2": 0.06744859548763289,
+   "false_claim_rate": 0.08566666666666667,
+   "qualifies": false
+  },
+  "greedy_nr3": {
+   "distinct_2": 0.128020670558123,
+   "false_claim_rate": 0.09066666666666667,
+   "qualifies": false
+  },
+  "greedy_nr3_rp1.2": {
+   "distinct_2": 0.1273191469705928,
+   "false_claim_rate": 0.11033333333333334,
+   "qualifies": false
+  },
+  "beam4_nr3": {
+   "distinct_2": 0.20566608508383397,
+   "false_claim_rate": 0.25333333333333335,
+   "qualifies": true
+  }
+ }
+}
