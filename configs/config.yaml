@@ -68,9 +68,9 @@ evaluation:               # src/evaluate.py
 error_analysis:           # hand-labelled error categories of the final Flan-T5 (src/error_analysis.py, tools/error_app.py)
   sample: data/annotations/error_sample.csv       # sheet with the comments: git-ignored
   labels: data/annotations/error_labels.csv       # ids + labels only: committed
-  predictions_dir: results/kaggle_b/predictions   # cached full-test predictions (src/predict.py): run B
-  model: flan-t5-base_lr3e-05[beam4_nr3]          # the decoding run B chose (results/kaggle_b/decoding_choice.json)
-  compare: Qwen2.5-0.5B-Instruct_lr0.0002_fp32    # shown next to it, not labelled (version 5, copied into run B)
+  predictions_dir: results/kaggle_v5/predictions  # cached full-test predictions (src/predict.py)
+  model: flan-t5-base_lr3e-05     # the primary system: greedy (version 5); run B's choice not adopted (NOTES)
+  compare: Qwen2.5-0.5B-Instruct_lr0.0002_fp32    # shown next to it, not labelled
   n_flagged: 60                   # rows with a false main claim (checker)
   n_random: 60                    # random rows (drawn first, the same for any model)
   figure: results/figures/error_categories.png
@@ -158,4 +158,5 @@ demo:                     # Streamlit demo (app.py)
   checkpoint: models/flan-t5-base_lr3e-05/best   # model loaded by default, if the folder exists
                                                  # (else the template baseline); DEMO_CHECKPOINT
                                                  # or --checkpoint override it
-  decoding: beam4_nr3     # a name in evaluation.decodings (the one run B chose); null = training.generation
+  decoding: greedy_nr3    # a name in evaluation.decodings; null = training.generation (greedy, the reported
+                          # system). greedy_nr3: no repetition loops, for readability (NOTES, run B decision)

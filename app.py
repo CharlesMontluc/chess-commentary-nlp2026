@@ -234,7 +234,8 @@ def result_card(result, model, compare: tuple[str, list[dict]] | None) -> str:
     ms = "&lt;1" if result.generation_seconds < 0.001 else f"{result.generation_seconds * 1000:,.0f}"
     foot = (f"generated in {ms} ms &nbsp;·&nbsp; Stockfish "
             f"{result.engine_seconds:.2f} s (2 positions, depth {CONFIG['engine']['depth']}) &nbsp;·&nbsp; "
-            f"{html.escape(model.size)}")
+            f"{html.escape(model.size)}"
+            + (f" &nbsp;·&nbsp; decoding {html.escape(model.decoding)}" if model.decoding else ""))
     return (f"<div class='cc-card{' cc-small' if compare else ''}'><div class='cc-head'>{head}</div>"
             f"<div class='cc-comments' style='grid-template-columns:{columns}'>{comments}</div>{legend}"
             f"<div class='cc-badges'>{''.join(badges)}</div>"
@@ -264,7 +265,11 @@ def model_panel():
             if not path.strip() and "not found" in origin:
                 st.caption(f"Default checkpoint from the {origin}: copy a trained run there, or give a folder.")
         else:
-            st.success(f"**{model.name}**  \n{model.size}  \nloaded in {load_seconds:.1f} s on {model.device}")
+            st.success(f"**{model.name}**  \n{model.size}  \nloaded in {load_seconds:.1f} s on {model.device}  \n"
+                       f"decoding: **{model.decoding}**")
+            if model.decoding != "greedy":
+                st.caption("The reported test results use greedy decoding; the demo uses "
+                           f"{model.decoding} (`demo.decoding`) for readability: greedy repeats itself.")
         compare = st.toggle("Compare with the template baseline", key="compare", disabled=model.model is None,
                             help="Show the template's comment for the same move next to the model's.")
         st.divider()

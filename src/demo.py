@@ -155,6 +155,7 @@ class Commenter:
     tokenizer: object = None
     settings: dict = field(default_factory=dict)
     device: str = "cpu"
+    decoding: str = ""  # model.generate settings by name (demo_generation); empty for the template
 
     def comment(self, row: dict) -> str:
         if self.model is None:
@@ -184,11 +185,11 @@ def folder_size_mb(folder: Path) -> float:
 
 
 def demo_generation(config: dict) -> tuple[str, dict]:
-    """The demo's decoding: demo.decoding (a name in evaluation.decodings, the one run B chose
-    for the final Flan-T5), else training.generation (greedy)."""
+    """The demo's decoding: demo.decoding (a name in evaluation.decodings; greedy_nr3, for
+    readability), else training.generation (greedy, the reported system)."""
     name = config.get("demo", {}).get("decoding")
     if not name:
-        return "greedy (training.generation)", config["training"]["generation"]
+        return "greedy", config["training"]["generation"]
     decodings = config["evaluation"]["decodings"]
     if name not in decodings:
         raise SystemExit(f"demo.decoding {name!r} is not one of evaluation.decodings: {list(decodings)}")
@@ -221,9 +222,9 @@ def load_commenter(checkpoint: str | Path | None, config: dict) -> Commenter:
     model.to(device).eval()
     n_params = sum(p.numel() for p in model.parameters())
     name = folder.parent.name if folder.name == "best" else folder.name
-    return Commenter(name, f"Checkpoint {folder} ({settings['model']}, {device}, decoding {decoding})",
+    return Commenter(name, f"Checkpoint {folder} ({settings['model']}, {device})",
                      f"{n_params / 1e6:,.1f} M parameters, {folder_size_mb(folder):,.0f} MB on disk",
-                     model, tokenizer, settings, device)
+                     model, tokenizer, settings, device, decoding)
 
 
 # ---------------------------------------------------------------------------

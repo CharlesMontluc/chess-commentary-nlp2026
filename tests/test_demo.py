@@ -176,16 +176,17 @@ def test_app_loads_the_default_checkpoint_and_compares_with_the_template(tmp_pat
     monkeypatch.setenv("DEMO_CHECKPOINT", str(tiny_checkpoint(tmp_path)))
     app = AppTest.from_file(str(REPO_ROOT / "app.py"), default_timeout=120).run()
     assert not app.exception and app.text_input(key="checkpoint").value.endswith("best")
-    assert any("tiny_run" in m.value for m in app.sidebar.success)
+    assert any("tiny_run" in m.value and f"decoding: **{CONFIG['demo']['decoding']}**" in m.value
+               for m in app.sidebar.success)
     app.toggle(key="compare").set_value(True).run()
     card = next(m.value for m in app.markdown if "class='cc-card" in m.value)
-    assert "template baseline" in card and "tiny_run" in card
+    assert "template baseline" in card and "tiny_run" in card and f"decoding {CONFIG['demo']['decoding']}" in card
 
 
 def test_demo_decoding_comes_from_the_config():
     name, generation = demo_generation(CONFIG)
     assert generation == CONFIG["evaluation"]["decodings"][CONFIG["demo"]["decoding"]] and name == CONFIG["demo"]["decoding"]
     name, generation = demo_generation({**CONFIG, "demo": {"decoding": None}})
-    assert generation == CONFIG["training"]["generation"] and name.startswith("greedy")
+    assert generation == CONFIG["training"]["generation"] and name == "greedy"
     with pytest.raises(SystemExit, match="not one of"):
         demo_generation({**CONFIG, "demo": {"decoding": "beam99"}})

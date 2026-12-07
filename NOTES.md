@@ -1022,24 +1022,51 @@ comparison (1 epoch, one seed).
     BLEU and ROUGE-L, but chrF is slightly lower.
   - greedy_nr3 almost doubles distinct-2 for +0.5 points of false-claim rate, but it is below
     the 3x floor.
-- **Applied as decided** (the rule was fixed before the results):
-  - the demo's default decoding is `demo.decoding: beam4_nr3`;
-  - the error-analysis sample was rebuilt from run B's beam4_nr3 predictions (no labels yet).
-  - The report must show greedy next to it: the rule's diversity floor cost 17.8 points of
-    false-claim rate. Going back is one config line (`demo.decoding: null`) and one `sample --force`.
+- First applied as the rule said: beam4_nr3 as the demo default and for the error sample.
+  Reverted by the decision below.
+
+### Decision: greedy stays the primary system; the rule's outcome is a finding
+- **The rule.** It was fixed before run B: among the decodings whose distinct-2 is at least
+  3 x greedy's, take the lowest false-claim rate; if none qualifies, keep greedy.
+- **Its outcome.**
+  - Only beam4_nr3 qualifies, and only just: 20.6 against a floor of 20.2.
+  - So the rule never compared factuality: it had one candidate.
+  - On the full test split, beam4_nr3 has 17.8 more points of false-claim rate than greedy
+    (25.7 vs 7.9) and 20.6 fewer points of claim precision.
+- **Why greedy stays primary.**
+  - The main test results were greedy before the rule existed. The rule chose a decoding for an
+    extra run; it was never meant to replace the main system.
+  - The project's measure is factuality. A system whose false-claim rate is three times higher
+    than greedy's, and higher than the human comments' (11.4), is not the one to report as the
+    model.
+  - The rule's outcome is reported honestly as a finding: **no decoding tested gets more varied
+    comments without a factuality cost.**
+    - greedy_nr3: distinct-2 x1.9 for +0.5 points of false-claim rate;
+    - greedy_nr3_rp1.2: x1.9 for +2.5 points;
+    - beam4_nr3: x3.05 for +16.8 points (subset) and +17.8 (full test);
+    - top_p0.9 (version 5): +11 points.
+  - The report gives the table of all decodings and the full-test paired test of beam4_nr3 vs
+    greedy (`results/kaggle_b/beam4_nr3_vs_greedy.md`).
+- **The demo uses greedy_nr3** (`demo.decoding`).
+  - Greedy's repetition loops make comments hard to read.
+  - no_repeat_ngram_size 3 removes the loops for +0.5 points of false-claim rate on the subset
+    (paired: [+0.2, +0.9]).
+  - It is a display choice, not the reported system. The page shows the decoding (sidebar and
+    under each comment), and the README says so.
+- **The error analysis stays on greedy**, the reported system: the sample was rebuilt from the
+  version 5 predictions (`--force`; it had no labels).
 
 ## Error analysis tool (`src/error_analysis.py`, `tools/error_app.py`)
 - **Sample: 120 test rows of the final Flan-T5.**
   - 60 random rows, drawn first with the global seed. They don't depend on the model, so any
     decoding gets the same random rows.
   - 60 rows among the others where the checker finds at least one false move-quality or
-    notation claim (the false-claim rate's definition): 3,223 of 12,561 beam4_nr3 comments
-    (989 with greedy).
+    notation claim (the false-claim rate's definition): 989 of 12,561 greedy comments.
   - The 120 rows are shuffled, so the half is not visible from the order; the checker's colours
     still show it.
-  - Built from greedy (version 5) at first; after run B, rebuilt from the chosen decoding
-    (`flan-t5-base_lr3e-05[beam4_nr3]`, `results/kaggle_b/predictions`) before any label: labels
-    belong to the comments they were given for. The random half is the same rows as before.
+  - Built from greedy (version 5 predictions), the reported system. It was briefly rebuilt from
+    beam4_nr3 after run B, then rebuilt from greedy again (run B decision), before any label:
+    labels belong to the comments they were given for.
 - **Shown:**
   - both boards, from the mover's side;
   - the engine data (move class, cp loss, best move, engine line, material, forks, pins);

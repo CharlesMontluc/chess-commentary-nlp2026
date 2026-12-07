@@ -71,8 +71,10 @@ streamlit run app.py -- --checkpoint models/flan-t5-base_lr3e-05/best  # a train
 
 The default checkpoint is `demo.checkpoint` in `configs/config.yaml`
 (`models/flan-t5-base_lr3e-05/best`, the final Flan-T5: copy it there from Drive), used if the
-folder exists; `--checkpoint` or `DEMO_CHECKPOINT` override it. Its decoding is `demo.decoding`
-(`beam4_nr3`, chosen in run B; `null` for greedy). Without a checkpoint (or if it
+folder exists; `--checkpoint` or `DEMO_CHECKPOINT` override it. The demo decodes with
+`greedy_nr3` (greedy, no 3-gram repeated; `demo.decoding`) for readability, because plain greedy
+falls into repetition loops. The reported system is greedy (`demo.decoding: null` to use it). The
+page shows the decoding in the sidebar and under each comment. Without a checkpoint (or if it
 fails to load) the page uses the template baseline. A checkpoint is
 a `best/` folder of a training run; the run's `config.json` in the parent folder gives its inputs.
 
@@ -162,6 +164,7 @@ a disconnect); the final Flan-T5 was trained there. Qwen, the ablations and the 
 Kaggle: `notebooks/kaggle_train.ipynb` (step-by-step instructions in its first cell). Every evaluation uses the drop-mode clean test split (12,561 rows) with bootstrap
 95% intervals, the seen/unseen and move <= 10 / > 10 breakdowns, and paired bootstrap tests
 of every model against each baseline. Model predictions use greedy decoding, at most 128 new
-tokens, and are cached in `results/predictions/` (git-ignored). Run B compared repetition
-controls and ran the decoding chosen by a fixed rule (`beam4_nr3`) on the full test split
-(`results/kaggle_b/`); the demo and the error analysis use that decoding.
+tokens, and are cached in `results/predictions/` (git-ignored). Greedy is the reported system.
+Run B compared repetition controls on a 3,000-row subset and ran the decoding picked by a fixed
+rule (`beam4_nr3`) on the full test split (`results/kaggle_b/`). That decoding was not adopted:
+no decoding gave more varied comments without more false claims (NOTES.md, run B decision).
