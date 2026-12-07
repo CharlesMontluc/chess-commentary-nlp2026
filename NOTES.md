@@ -893,3 +893,87 @@ fp32, before the softmax and its gradient.
     ablation evaluation then uses the runs that finished (`ablations_partial` if some failed). The
     final evaluation uses the final Flan-T5 alone if Qwen failed (`test_results_flan`).
   - The full reports are made in a later session, from cached predictions.
+
+## Kaggle version 5: results (all jobs finished)
+Outputs in `results/kaggle_v5/`: reports (`*.md|json`), `runs.md` (validation sample of each
+run), `logs/`. The prediction caches (`predictions/`, `predictions_subset3000/`) are kept locally
+only (git-ignored: model outputs and retrieved comments are dataset-derived text). They were not
+missing from the Kaggle output: the CLI download (`kaggle kernels output`) has every file; only
+Kaggle's web viewer showed the folders as empty. The whole session took about 5 h on 2 x T4.
+
+- **Qwen trained in fp32.** The fp16 check found the fp16 losses within 0.04% of fp32 but
+  non-finite *scaled* gradients, and said "not safe". With GradScaler's initial scale (65,536)
+  an inf on the first step is normal: the scaler skips the step and lowers the scale. The check
+  was too strict, so fp16 was probably safe. This changes the run time only, not the results.
+
+**Final test (drop-mode clean test, 12,561 rows; point estimates, CIs in `test_results.md`):**
+
+| system | chrF | BERTScore | claim precision | false-claim rate | coverage | verified true | distinct-2 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| human | - | - | 73.5 | 11.4 | 33.6 | 10.8 | 78.1 |
+| template | 5.7 | 18.5 | 100.0 | 0.0 | 49.1 | 27.5 | 20.7 |
+| retrieval | 15.3 | 8.1 | 36.7 | 24.6 | 35.2 | 5.8 | 75.4 |
+| Flan-T5-base (run 1, greedy) | 11.6 | 9.1 | 83.3 | 7.9 | 43.2 | 22.5 | 6.9 |
+| Qwen2.5-0.5B + LoRA (1 epoch, fp32) | 15.7 | 14.8 | 43.3 | 29.1 | 47.6 | 12.3 | 20.9 |
+
+- Flan-T5 is the most factual model: a lower false-claim rate than human comments (7.9 vs
+  11.4%), but it repeats itself (distinct-2 6.9% against 78% for humans).
+- Qwen is closer to the references (best chrF and BERTScore of the models) but makes false
+  claims as often as retrieval (29.1%). Its budget differs from Flan-T5's (1 epoch vs 3, LoRA).
+
+**Ablations (flan-t5-base, 1 epoch, 15k-row game subset; 3,000 test rows; paired against `full`):**
+
+| run | val loss | chrF | claim precision | false-claim rate | coverage | distinct-2 |
+|---|---:|---:|---:|---:|---:|---:|
+| full | 3.299 | 10.7 | 95.2 | 1.3 | 22.6 | 8.2 |
+| no_engine | 3.315 | 11.6 (+1.0) | 81.9 (-13.3) | 3.8 (+2.5) | 17.4 | 4.5 |
+| no_concepts | 3.355 | 10.0 (-0.7) | 96.5 (+1.4, p=0.09) | 0.7 (-0.6) | 17.3 | 6.7 |
+| raw_data | 3.280 | 9.5 (-1.1) | 93.3 (-1.9, p=0.08) | 1.2 (-0.1, p=0.60) | 13.6 | 7.5 |
+| full_lr1e-4 | 3.119 | 11.3 (+0.7) | 62.6 (-32.5) | 22.1 (+20.8) | 53.9 | 4.8 |
+
+Differences in brackets: against `full`, p < 0.01 unless given.
+- **The engine features carry the factuality:** without them claim precision drops by 13 points
+  and the false-claim rate triples, while chrF goes *up*. The n-gram metrics do not see factuality.
+- **Raw data:** no change in factuality, lower coverage and chrF.
+
+**Decoding (final Flan-T5, the same 3,000 rows, paired against greedy):**
+- greedy: false-claim rate 8.6%, distinct-2 6.7%, chrF 11.6.
+- beam4: false-claim rate 24.5%, distinct-2 7.9%. Longer comments with more claims, and
+  barely more diverse.
+- top_p0.9: false-claim rate 19.5%, distinct-2 68.7%, chrF 15.6. Diverse but much less factual.
+- So neither gives both diversity and factuality. Run B tries repetition controls on greedy and
+  beam search (next section).
+
+### Concept leakage
+The `concepts` input are labels that an LLM derived from the reference comment itself (the
+dataset's annotation). At test time they describe the very comment the model must produce, so
+they act as **oracle input**: a model given them is told part of the answer. A real user has no
+such labels (the demo leaves them empty). **The realistic setting is the `no_concepts`
+ablation.** There, factuality is unchanged: claim precision 96.5 vs 95.2 (p=0.09), and a false-claim rate of
+0.7 vs 1.3% (slightly lower). What drops is coverage (-5.2 points: fewer claims) and
+chrF (-0.7). So the factuality results do not depend on the leak; the reference-overlap scores
+of models with concepts are optimistic. The final Flan-T5 and Qwen use concepts: their chrF,
+BLEU and BERTScore are upper bounds for the realistic setting, and their factuality is expected
+to hold (from the ablation; not measured on the final models).
+
+### Learning rate
+`full_lr1e-4` has the **lower validation loss** (3.119 vs 3.299 at 3e-5) but **far more false
+claims** (22.1 vs 1.3%, +20.8 points, CI [+19.4, +22.5]). Its claim precision is 62.6 vs 95.2, and it writes more and longer claims
+(coverage 53.9 vs 22.6, length 20.4 vs 12.6 words). Choosing the learning rate by validation
+loss would have picked the less factual model: validation loss (fit to human style) is not a
+proxy for factuality. The 3e-5 choice of the final model (chosen by validation loss in the
+sweep, before this was known) happens to be the factual one; this is one short-training
+comparison (1 epoch, one seed).
+
+## Run B (prepared): repetition controls and the decoding of the final Flan-T5
+- Decodings on the same 3,000 rows, paired against greedy (reused from the v5 cache):
+  `greedy_nr3` (no_repeat_ngram_size 3), `greedy_nr3_rp1.2` (+ repetition_penalty 1.2),
+  `beam4_nr3` (4 beams + no_repeat_ngram_size 3).
+- **Choice rule, fixed before the results** (`src/decoding_choice.py`,
+  `evaluation.decoding_choice`): among these, those whose distinct-2 is at least 3 x greedy's;
+  of those, the lowest false-claim rate; if none qualifies, greedy. Point estimates on the
+  3,000 rows. top_p0.9 is not a candidate (already measured: false-claim rate 19.5%).
+- The chosen decoding is then run on the full test split (`test_results_best_decoding`), with its
+  predictions saved; if greedy is chosen nothing is rerun (greedy's full-test predictions are in
+  the v5 cache).
+- Notebook: `RUN_B = True` (no training, no runs restored, finished reports skipped).
