@@ -147,6 +147,10 @@ python -m src.sweep                  # one table of the training runs (val loss 
 python -m src.evaluate --checkpoints models/flan-t5-base_lr0.0001/best [...]
                                      # baselines + trained models on the test set -> results/test_results.{md,json}
 python -m src.annotations export     # hand labels of the factuality checker, without dataset text
+python -m src.error_analysis sample   # error-analysis sample of the final Flan-T5 (120 test rows, git-ignored)
+streamlit run tools/error_app.py      # label one error category per comment (every change saved)
+python -m src.error_analysis export   # labels without dataset text -> data/annotations/error_labels.csv
+python -m src.error_analysis summary  # -> results/error_analysis.md + results/figures/error_categories.png
 ```
 
 Training on Colab: `notebooks/train_colab.ipynb` (checkpoints on Google Drive, resumes after

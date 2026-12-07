@@ -977,3 +977,39 @@ comparison (1 epoch, one seed).
   predictions saved; if greedy is chosen nothing is rerun (greedy's full-test predictions are in
   the v5 cache).
 - Notebook: `RUN_B = True` (no training, no runs restored, finished reports skipped).
+
+## Error analysis tool (`src/error_analysis.py`, `tools/error_app.py`)
+- **Sample: 120 test rows of the final Flan-T5.**
+  - 60 random rows, drawn first with the global seed. They don't depend on the model, so any
+    decoding gets the same random rows.
+  - 60 rows among the others where the checker finds at least one false move-quality or
+    notation claim (the false-claim rate's definition; 989 of 12,561 greedy comments).
+  - The 120 rows are shuffled, so the half is not visible from the order; the checker's colours
+    still show it.
+  - Until run B finishes: greedy from version 5. To label the chosen decoding instead, rebuild
+    with `--model "flan-t5-base_lr3e-05[<decoding>]" --predictions-dir <run B predictions> --force`.
+    This must happen before labelling starts: labels belong to the comments they were given for.
+- **Shown:**
+  - both boards, from the mover's side;
+  - the engine data (move class, cp loss, best move, engine line, material, forks, pins);
+  - the Flan-T5 comment with the checker's verdicts coloured, as in the demo;
+  - the human comment;
+  - Qwen's comment on the same row (compared, not labelled).
+- **Labels:**
+  - one primary category from a fixed list of 9, defined in `CATEGORIES` and shown in the tool;
+  - an optional secondary category and a note.
+  - Every change is saved at once and only the label columns change (same sheet functions as the
+    factuality labels: byte-identical round trip). The tool starts at row 1.
+- **Files:** the sheet (`data/annotations/error_sample.csv`) is git-ignored. The labels file
+  (`error_labels.csv`: ids, sample half, system names, labels) is committed. `rebuild` gives the
+  sheet back byte for byte from the labels file and the cached predictions (tested). Notes must
+  not quote the comments.
+- **Summary** (`results/error_analysis.md`, `results/figures/error_categories.png`):
+  - counts and % per primary category: overall, by sample half, by engine move class, and
+    opening (move <= 10) vs later;
+  - the secondary categories;
+  - 2 example ids per category.
+  - The random half is the unbiased estimate; the flagged half over-represents the errors the
+    checker can see.
+- The display helpers shared with the factuality tool are in `src/board_view.py`
+  (`tools/label_app.py` keeps its own copy, unchanged).
