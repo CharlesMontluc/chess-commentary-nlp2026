@@ -71,7 +71,8 @@ streamlit run app.py -- --checkpoint models/flan-t5-base_lr3e-05/best  # a train
 
 The default checkpoint is `demo.checkpoint` in `configs/config.yaml`
 (`models/flan-t5-base_lr3e-05/best`, the final Flan-T5: copy it there from Drive), used if the
-folder exists; `--checkpoint` or `DEMO_CHECKPOINT` override it. Without a checkpoint (or if it
+folder exists; `--checkpoint` or `DEMO_CHECKPOINT` override it. Its decoding is `demo.decoding`
+(`beam4_nr3`, chosen in run B; `null` for greedy). Without a checkpoint (or if it
 fails to load) the page uses the template baseline. A checkpoint is
 a `best/` folder of a training run; the run's `config.json` in the parent folder gives its inputs.
 
@@ -147,6 +148,9 @@ python -m src.sweep                  # one table of the training runs (val loss 
 python -m src.evaluate --checkpoints models/flan-t5-base_lr0.0001/best [...]
                                      # baselines + trained models on the test set -> results/test_results.{md,json}
 python -m src.annotations export     # hand labels of the factuality checker, without dataset text
+python -m src.compare_cached "flan-t5-base_lr3e-05[beam4_nr3]" flan-t5-base_lr3e-05 \
+    --predictions-dir results/kaggle_b/predictions --out results/kaggle_b/beam4_nr3_vs_greedy
+                                     # paired test of two systems from cached predictions (CPU, no generation)
 python -m src.error_analysis sample   # error-analysis sample of the final Flan-T5 (120 test rows, git-ignored)
 streamlit run tools/error_app.py      # label one error category per comment (every change saved)
 python -m src.error_analysis export   # labels without dataset text -> data/annotations/error_labels.csv
@@ -158,4 +162,6 @@ a disconnect); the final Flan-T5 was trained there. Qwen, the ablations and the 
 Kaggle: `notebooks/kaggle_train.ipynb` (step-by-step instructions in its first cell). Every evaluation uses the drop-mode clean test split (12,561 rows) with bootstrap
 95% intervals, the seen/unseen and move <= 10 / > 10 breakdowns, and paired bootstrap tests
 of every model against each baseline. Model predictions use greedy decoding, at most 128 new
-tokens, and are cached in `results/predictions/` (git-ignored).
+tokens, and are cached in `results/predictions/` (git-ignored). Run B compared repetition
+controls and ran the decoding chosen by a fixed rule (`beam4_nr3`) on the full test split
+(`results/kaggle_b/`); the demo and the error analysis use that decoding.

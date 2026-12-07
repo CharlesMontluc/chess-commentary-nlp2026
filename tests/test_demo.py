@@ -8,7 +8,7 @@ import chess
 import pytest
 
 from src.demo import (EXAMPLES, InputError, check_comment, claim_colour, comment_move, demo_device, engine_best_move,
-                      highlight_spans, legal_moves_san, load_commenter, parse_move, parse_position)
+                      demo_generation, highlight_spans, legal_moves_san, load_commenter, parse_move, parse_position)
 from src.utils import REPO_ROOT, load_config
 
 CONFIG = load_config()
@@ -104,8 +104,9 @@ def tiny_checkpoint(folder):
 
 def test_checkpoint_folder_loads_on_cpu_and_comments(engine, tmp_path):
     best = tiny_checkpoint(tmp_path)
-    commenter = load_commenter(best, {**CONFIG, "training": {**CONFIG["training"],
-                                                             "generation": {"num_beams": 1, "max_new_tokens": 4}}})
+    commenter = load_commenter(best, {**CONFIG, "demo": {**CONFIG["demo"], "decoding": None},
+                                      "training": {**CONFIG["training"],
+                                                   "generation": {"num_beams": 1, "max_new_tokens": 4}}})
     assert commenter.name == "tiny_run" and commenter.device == "cpu" and "M parameters" in commenter.size
     assert next(commenter.model.parameters()).device.type == "cpu"
     result = comment_move(EXAMPLES[0][1], EXAMPLES[0][2], commenter, engine, CONFIG)
@@ -179,3 +180,12 @@ def test_app_loads_the_default_checkpoint_and_compares_with_the_template(tmp_pat
     app.toggle(key="compare").set_value(True).run()
     card = next(m.value for m in app.markdown if "class='cc-card" in m.value)
     assert "template baseline" in card and "tiny_run" in card
+
+
+def test_demo_decoding_comes_from_the_config():
+    name, generation = demo_generation(CONFIG)
+    assert generation == CONFIG["evaluation"]["decodings"][CONFIG["demo"]["decoding"]] and name == CONFIG["demo"]["decoding"]
+    name, generation = demo_generation({**CONFIG, "demo": {"decoding": None}})
+    assert generation == CONFIG["training"]["generation"] and name.startswith("greedy")
+    with pytest.raises(SystemExit, match="not one of"):
+        demo_generation({**CONFIG, "demo": {"decoding": "beam99"}})

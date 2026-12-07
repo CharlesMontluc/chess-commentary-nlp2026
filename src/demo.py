@@ -183,10 +183,22 @@ def folder_size_mb(folder: Path) -> float:
     return sum(f.stat().st_size for f in folder.rglob("*") if f.is_file()) / 1e6
 
 
+def demo_generation(config: dict) -> tuple[str, dict]:
+    """The demo's decoding: demo.decoding (a name in evaluation.decodings, the one run B chose
+    for the final Flan-T5), else training.generation (greedy)."""
+    name = config.get("demo", {}).get("decoding")
+    if not name:
+        return "greedy (training.generation)", config["training"]["generation"]
+    decodings = config["evaluation"]["decodings"]
+    if name not in decodings:
+        raise SystemExit(f"demo.decoding {name!r} is not one of evaluation.decodings: {list(decodings)}")
+    return name, decodings[name]
+
+
 def load_commenter(checkpoint: str | Path | None, config: dict) -> Commenter:
     """The template baseline (no checkpoint), or a local checkpoint folder (best/ of a run).
     The run's settings (inputs, token limits, model kind) come from the run's config.json next
-    to the folder, else from the current training config; decoding is training.generation."""
+    to the folder, else from the current training config; decoding: demo_generation."""
     if not checkpoint:
         return Commenter("template", "Template baseline: rules over the Stockfish features (no model).",
                          "0 parameters (rule-based)")
@@ -199,7 +211,8 @@ def load_commenter(checkpoint: str | Path | None, config: dict) -> Commenter:
     saved = json.loads(run_config.read_text()) if run_config.exists() else {}
     if "inputs" not in saved:  # e.g. only the best/ files were copied
         saved = dict(config["training"])
-    settings = {**saved, "generation": config["training"]["generation"]}
+    decoding, generation = demo_generation(config)
+    settings = {**saved, "generation": generation}
 
     from src.train import load_model
 
@@ -208,7 +221,7 @@ def load_commenter(checkpoint: str | Path | None, config: dict) -> Commenter:
     model.to(device).eval()
     n_params = sum(p.numel() for p in model.parameters())
     name = folder.parent.name if folder.name == "best" else folder.name
-    return Commenter(name, f"Checkpoint {folder} ({settings['model']}, {device})",
+    return Commenter(name, f"Checkpoint {folder} ({settings['model']}, {device}, decoding {decoding})",
                      f"{n_params / 1e6:,.1f} M parameters, {folder_size_mb(folder):,.0f} MB on disk",
                      model, tokenizer, settings, device)
 
