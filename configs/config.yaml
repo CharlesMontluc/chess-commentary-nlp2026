@@ -57,6 +57,13 @@ evaluation:               # src/evaluate.py
     greedy: {num_beams: 1, max_new_tokens: 128}                       # = training.generation
     beam4: {num_beams: 4, max_new_tokens: 128}
     top_p0.9: {do_sample: true, top_p: 0.9, top_k: 0, max_new_tokens: 128}  # nucleus sampling (top_k 0 = off), seeded
+    # run B: repetition controls (greedy repeats itself: distinct-2 6.7% against 78% for humans)
+    greedy_nr3: {num_beams: 1, no_repeat_ngram_size: 3, max_new_tokens: 128}       # no 3-gram twice in a comment
+    greedy_nr3_rp1.2: {num_beams: 1, no_repeat_ngram_size: 3, repetition_penalty: 1.2, max_new_tokens: 128}
+    beam4_nr3: {num_beams: 4, no_repeat_ngram_size: 3, max_new_tokens: 128}
+  decoding_choice:        # src/decoding_choice.py: the decoding of the final Flan-T5 on the full test split
+    candidates: [greedy_nr3, greedy_nr3_rp1.2, beam4_nr3]
+    min_distinct2_ratio: 3.0   # qualifies if its distinct-2 is at least 3 x greedy's; then lowest false-claim rate
 
 annotations:              # hand labels of the factuality checker (src/annotations.py)
   sample: data/annotations/factuality_sample.csv   # full sheet with comments: git-ignored
