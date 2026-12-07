@@ -65,6 +65,16 @@ evaluation:               # src/evaluate.py
     candidates: [greedy_nr3, greedy_nr3_rp1.2, beam4_nr3]
     min_distinct2_ratio: 3.0   # qualifies if its distinct-2 is at least 3 x greedy's; then lowest false-claim rate
 
+error_analysis:           # hand-labelled error categories of the final Flan-T5 (src/error_analysis.py, tools/error_app.py)
+  sample: data/annotations/error_sample.csv       # sheet with the comments: git-ignored
+  labels: data/annotations/error_labels.csv       # ids + labels only: committed
+  predictions_dir: results/kaggle_v5/predictions  # cached full-test predictions (src/predict.py)
+  model: flan-t5-base_lr3e-05     # greedy (version 5); after run B: flan-t5-base_lr3e-05[<chosen decoding>]
+  compare: Qwen2.5-0.5B-Instruct_lr0.0002_fp32    # shown next to it, not labelled
+  n_flagged: 60                   # rows with a false main claim (checker)
+  n_random: 60                    # random rows (drawn first, the same for any model)
+  figure: results/figures/error_categories.png
+
 annotations:              # hand labels of the factuality checker (src/annotations.py)
   sample: data/annotations/factuality_sample.csv   # full sheet with comments: git-ignored
   labels: data/annotations/factuality_labels.csv   # ids + labels only: committed
