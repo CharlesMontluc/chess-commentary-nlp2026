@@ -1,5 +1,7 @@
 # Error analysis of the final Flan-T5
 
+**Read the headline percentages from the random half (60 comments drawn uniformly from the test split), with their Wilson 95% intervals.** The flagged half was drawn among comments with a false claim, so tables over all labelled comments overstate those errors.
+
 System: `flan-t5-base_lr3e-05`. Labelled: 120 of 120 sampled test comments (half flagged by the checker: at least one false move-quality or notation claim; half random). One primary category per comment (hand label, `tools/error_app.py`); ids and labels in `data/annotations/error_labels.csv`. Percentages of the labelled comments.
 
 The random half estimates how often each category occurs among all test comments; the flagged half over-represents the errors the checker can see.
@@ -22,17 +24,35 @@ The random half estimates how often each category occurs among all test comments
 
 ## By sample half
 
-| category | flagged (n=60) | random (n=60) |
+Random half: count (% [Wilson 95% CI]).
+
+| category | flagged (n=60) | random (n=60), % [95% CI] |
 |---|---:|---:|
-| correct_and_useful | 3 (5%) | 3 (5%) |
-| repetition_loop | 22 (37%) | 37 (62%) |
-| generic_no_content | 0 (0%) | 4 (7%) |
-| recites_engine | 0 (0%) | 0 (0%) |
-| invented_tactic | 6 (10%) | 4 (7%) |
-| wrong_move_judgement | 15 (25%) | 1 (2%) |
-| wrong_piece_square_or_side | 5 (8%) | 5 (8%) |
-| misses_main_point | 1 (2%) | 3 (5%) |
-| other | 8 (13%) | 3 (5%) |
+| correct_and_useful | 3 (5%) | 3 (5% [2, 14]) |
+| repetition_loop | 22 (37%) | 37 (62% [49, 73]) |
+| generic_no_content | 0 (0%) | 4 (7% [3, 16]) |
+| recites_engine | 0 (0%) | 0 (0% [0, 6]) |
+| invented_tactic | 6 (10%) | 4 (7% [3, 16]) |
+| wrong_move_judgement | 15 (25%) | 1 (2% [0, 9]) |
+| wrong_piece_square_or_side | 5 (8%) | 5 (8% [4, 18]) |
+| misses_main_point | 1 (2%) | 3 (5% [2, 14]) |
+| other | 8 (13%) | 3 (5% [2, 14]) |
+
+## Primary or secondary, random half only
+
+Comments of the random half (n=60) where the category is the primary or the secondary label (a comment can count for two categories).
+
+| category | n | % | 95% CI (Wilson) |
+|---|---:|---:|---:|
+| correct_and_useful | 3 | 5.0 | [1.7, 13.7] |
+| repetition_loop | 38 | 63.3 | [50.7, 74.4] |
+| generic_no_content | 4 | 6.7 | [2.6, 15.9] |
+| recites_engine | 0 | 0.0 | [0.0, 6.0] |
+| invented_tactic | 4 | 6.7 | [2.6, 15.9] |
+| wrong_move_judgement | 2 | 3.3 | [0.9, 11.4] |
+| wrong_piece_square_or_side | 7 | 11.7 | [5.8, 22.2] |
+| misses_main_point | 27 | 45.0 | [33.1, 57.5] |
+| other | 6 | 10.0 | [4.7, 20.1] |
 
 ## By move class (engine)
 
@@ -103,14 +123,14 @@ Free-text notes of the labeller (114 of 120 labelled comments have one), searche
 
 ## Wrong move judgement on a bad move, comment starting with "!"
 
-Labelled comments with `wrong_move_judgement` as primary or secondary category, on a move the engine classes as an inaccuracy, mistake or blunder, whose comment starts with "!" (praise for a bad move).
+Labelled comments with `wrong_move_judgement` as primary or secondary category, on a move the engine classes as an inaccuracy, mistake or blunder, whose comment starts with "!" (praise for a bad move), by sample half.
 
-| move class | primary | secondary | either |
-|---|---:|---:|---:|
-| inaccuracy | 6 | 14 | 20 |
-| mistake | 6 | 8 | 14 |
-| blunder | 3 | 0 | 3 |
-| total | 15 | 22 | 37 |
+| move class | flagged: primary | flagged: secondary | flagged: either | random: primary | random: secondary | random: either |
+|---|---:|---:|---:|---:|---:|---:|
+| inaccuracy | 5 | 13 | 18 | 1 | 1 | 2 |
+| mistake | 6 | 8 | 14 | 0 | 0 | 0 |
+| blunder | 3 | 0 | 3 | 0 | 0 | 0 |
+| total | 14 | 21 | 35 | 1 | 1 | 2 |
 
 ## Example rows (game_id / move_number / mover)
 

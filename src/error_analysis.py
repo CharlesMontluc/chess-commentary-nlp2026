@@ -163,6 +163,34 @@ def _counts(labels: pd.Series) -> pd.Series:
     return labels.value_counts().reindex(list(CATEGORIES), fill_value=0)
 
 
+def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
+    """Wilson score 95% interval of a proportion k / n (as fractions; (0, 1) when n is 0)."""
+    if n == 0:
+        return 0.0, 1.0
+    p = k / n
+    centre = (p + z * z / (2 * n)) / (1 + z * z / n)
+    half = z * np.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
+    return max(0.0, centre - half), min(1.0, centre + half)
+
+
+def _with_ci(k: int, n: int) -> str:
+    low, high = wilson(k, n)
+    return f"{k} ({100 * k / n:.0f}% [{100 * low:.0f}, {100 * high:.0f}])"
+
+
+def either_random(labelled: pd.DataFrame) -> pd.DataFrame:
+    """Random half only: per category, the comments where it is the primary or the secondary
+    label, with % and Wilson 95% interval."""
+    random = labelled[labelled["half"] == "random"]
+    n = len(random)
+    rows = []
+    for category in CATEGORIES:
+        k = int(((random["primary"] == category) | (random["secondary"] == category)).sum())
+        low, high = wilson(k, n)
+        rows.append({"n": k, "%": round(100 * k / max(n, 1), 1), "95% CI (Wilson)": f"[{100 * low:.1f}, {100 * high:.1f}]"})
+    return pd.DataFrame(rows, index=list(CATEGORIES))
+
+
 def summary_tables(labelled: pd.DataFrame) -> dict[str, pd.DataFrame]:
     """Counts and % of the primary category, overall and by group (columns of `labelled`:
     primary, secondary, half, move_class, phase)."""
@@ -173,7 +201,10 @@ def summary_tables(labelled: pd.DataFrame) -> dict[str, pd.DataFrame]:
         columns = {}
         for value, part in labelled.groupby(group, sort=True):
             counts = _counts(part["primary"])
-            columns[f"{value} (n={len(part)})"] = [f"{c} ({100 * c / len(part):.0f}%)" for c in counts]
+            if group == "half" and value == "random":  # the unbiased estimates: with Wilson 95% intervals
+                columns[f"{value} (n={len(part)}), % [95% CI]"] = [_with_ci(int(c), len(part)) for c in counts]
+            else:
+                columns[f"{value} (n={len(part)})"] = [f"{c} ({100 * c / len(part):.0f}%)" for c in counts]
         tables[group] = pd.DataFrame(columns, index=list(CATEGORIES))
     secondary = labelled["secondary"][labelled["secondary"].str.strip() != ""]
     tables["secondary"] = pd.DataFrame({"n": _counts(secondary)})
@@ -217,10 +248,12 @@ def exclaimed_bad_moves(labelled: pd.DataFrame) -> pd.DataFrame | None:
     bad = labelled["move_class"].isin(BAD_MOVES) & labelled["comment"].str.lstrip().str.startswith("!")
     primary = bad & (labelled["primary"] == "wrong_move_judgement")
     secondary = bad & (labelled["secondary"] == "wrong_move_judgement")
-    table = pd.DataFrame({"primary": [int(primary[labelled["move_class"] == c].sum()) for c in BAD_MOVES],
-                          "secondary": [int(secondary[labelled["move_class"] == c].sum()) for c in BAD_MOVES]},
-                         index=list(BAD_MOVES))
-    table["either"] = [int((primary | secondary)[labelled["move_class"] == c].sum()) for c in BAD_MOVES]
+    columns = {}
+    for half in ("flagged", "random"):
+        for name, rows in (("primary", primary), ("secondary", secondary), ("either", primary | secondary)):
+            in_half = rows & (labelled["half"] == half)
+            columns[f"{half}: {name}"] = [int(in_half[labelled["move_class"] == c].sum()) for c in BAD_MOVES]
+    table = pd.DataFrame(columns, index=list(BAD_MOVES))
     table.loc["total"] = table.sum()
     return table
 
@@ -282,8 +315,12 @@ def summary(sheet: pd.DataFrame, test: pd.DataFrame, out_md: Path, out_png: Path
     labelled["phase"] = np.where(info.loc[keys, "early"].to_numpy(), "opening (move <= 10)", "later (move > 10)")
     tables = summary_tables(labelled)
     system = sheet["system"].iloc[0] if len(sheet) else "-"
+    n_random = int((labelled["half"] == "random").sum())
     lines = [
         "# Error analysis of the final Flan-T5", "",
+        f"**Read the headline percentages from the random half ({n_random} comments drawn uniformly from "
+        "the test split), with their Wilson 95% intervals.** The flagged half was drawn among comments "
+        "with a false claim, so tables over all labelled comments overstate those errors.", "",
         f"System: `{system}`. Labelled: {len(labelled)} of {len(sheet)} sampled test comments "
         f"(half flagged by the checker: at least one false move-quality or notation claim; half random). "
         "One primary category per comment (hand label, `tools/error_app.py`); ids and labels in "
@@ -292,7 +329,10 @@ def summary(sheet: pd.DataFrame, test: pd.DataFrame, out_md: Path, out_png: Path
         "flagged half over-represents the errors the checker can see.", "",
         "## Primary category, all labelled comments", "", markdown(tables["overall"]), "",
         f"![Error categories]({out_png.relative_to(out_md.parent).as_posix()})", "",
-        "## By sample half", "", markdown(tables["half"]), "",
+        "## By sample half", "", "Random half: count (% [Wilson 95% CI]).", "", markdown(tables["half"]), "",
+        "## Primary or secondary, random half only", "",
+        f"Comments of the random half (n={n_random}) where the category is the primary or the secondary "
+        "label (a comment can count for two categories).", "", markdown(either_random(labelled)), "",
         "## By move class (engine)", "", markdown(tables["move_class"]), "",
         "## Opening vs later", "", markdown(tables["phase"]), "",
         "## Primary category x move class (counts)", "", markdown(primary_by_move_class(labelled)), "",
@@ -304,7 +344,7 @@ def summary(sheet: pd.DataFrame, test: pd.DataFrame, out_md: Path, out_png: Path
         "## Wrong move judgement on a bad move, comment starting with \"!\"", "",
         "Labelled comments with `wrong_move_judgement` as primary or secondary category, on a move the "
         "engine classes as an inaccuracy, mistake or blunder, whose comment starts with \"!\" "
-        "(praise for a bad move).", "",
+        "(praise for a bad move), by sample half.", "",
         *([markdown(bang, first="move class"), ""] if (bang := exclaimed_bad_moves(labelled)) is not None
           else ["n/a: needs the comments (the sheet, or the cached predictions to rebuild it).", ""]),
         "## Example rows (game_id / move_number / mover)", "",

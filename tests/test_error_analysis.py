@@ -135,6 +135,29 @@ def test_summary_note_terms_exclaimed_bad_moves_and_move_class_table(tmp_path):
     assert "| - self-contradiction | 1 | 25.0 |" in md and "| - incoherent | 1 | 25.0 |" in md
     assert "| engine best (the comment names the engine's best move) | 3 | 75.0 |" in md  # substring: "bestish" too
     # g1 primary on a blunder, g2 secondary on a mistake; g3 is a best move, g4 has no "!", g5 is "other"
-    assert "| blunder | 1 | 0 | 1 |" in md and "| mistake | 0 | 1 | 1 |" in md and "| total | 1 | 1 | 2 |" in md
+    # columns: flagged primary/secondary/either, random primary/secondary/either (g1, g2 flagged)
+    assert "| blunder | 1 | 0 | 1 | 0 | 0 | 0 |" in md and "| mistake | 0 | 1 | 1 | 0 | 0 | 0 |" in md
+    assert "| total | 1 | 1 | 2 | 0 | 0 | 0 |" in md
     assert "| wrong_move_judgement | 1 | 1 | 0 | 1 | 3 |" in md  # columns: best, inaccuracy, mistake, blunder, total
     assert "secret" not in md and "no bang" not in md  # no comment text in the report
+
+
+def test_wilson_interval_and_random_half_tables(tmp_path):
+    from src.error_analysis import wilson
+
+    low, high = wilson(6, 60)  # reference values of the Wilson score interval
+    assert round(low, 4) == 0.0466 and round(high, 4) == 0.2015
+    assert wilson(0, 60)[0] == pytest.approx(0.0) and wilson(60, 60)[1] == pytest.approx(1.0) and wilson(0, 0) == (0.0, 1.0)
+    test = pd.DataFrame({"game_id": ["g1", "g2", "g3", "g4"], "move_number": [5, 20, 31, 8],
+                         "mover": ["white"] * 4, "move_class": ["best", "blunder", "good", "best"],
+                         "early": [True, False, False, True]})
+    sheet = pd.DataFrame({"half": ["flagged", "random", "random", "random"], "game_id": ["g1", "g2", "g3", "g4"],
+                          "move_number": ["5", "20", "31", "8"], "mover": ["white"] * 4, "system": ["flan"] * 4,
+                          "primary": ["invented_tactic", "invented_tactic", "repetition_loop", "other"],
+                          "secondary": ["", "", "invented_tactic", "invented_tactic"], "note": [""] * 4})
+    md = summary(sheet, test, tmp_path / "e.md", tmp_path / "e.png")
+    assert md.index("random half") < md.index("## Primary category, all")  # the reading note is at the top
+    low, high = wilson(1, 3)
+    assert f"1 (33% [{100 * low:.0f}, {100 * high:.0f}])" in md  # random column of the half table
+    low, high = wilson(3, 3)  # invented_tactic: primary once + secondary twice in the random half
+    assert f"| invented_tactic | 3 | 100.0 | [{100 * low:.1f}, {100 * high:.1f}] |" in md
