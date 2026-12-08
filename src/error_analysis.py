@@ -189,6 +189,53 @@ def examples(labelled: pd.DataFrame, per_category: int = 2) -> dict[str, list[st
     return out
 
 
+NOTE_TERMS = {"self-contradiction or incoherent": ("self-contradiction", "incoherent"),
+              "engine best (the comment names the engine's best move)": ("engine best",)}
+BAD_MOVES = ("inaccuracy", "mistake", "blunder")
+
+
+def note_counts(labelled: pd.DataFrame) -> pd.DataFrame:
+    """How many notes contain each term (case-insensitive); a note counts once per row."""
+    notes = labelled["note"].str.lower()
+    rows = {}
+    for name, terms in NOTE_TERMS.items():
+        rows[name] = int(notes.apply(lambda n: any(t in n for t in terms)).sum())
+        if len(terms) > 1:
+            for term in terms:
+                rows[f"- {term}"] = int(notes.str.contains(term, regex=False).sum())
+    with_note = int((labelled["note"].str.strip() != "").sum())
+    return pd.DataFrame({"notes": list(rows.values()),
+                         "% of notes": [round(100 * v / max(with_note, 1), 1) for v in rows.values()]},
+                        index=list(rows))
+
+
+def exclaimed_bad_moves(labelled: pd.DataFrame) -> pd.DataFrame | None:
+    """wrong_move_judgement (primary or secondary) on an inaccuracy, mistake or blunder whose
+    comment starts with "!": counts only (None without the comments)."""
+    if "comment" not in labelled:
+        return None
+    bad = labelled["move_class"].isin(BAD_MOVES) & labelled["comment"].str.lstrip().str.startswith("!")
+    primary = bad & (labelled["primary"] == "wrong_move_judgement")
+    secondary = bad & (labelled["secondary"] == "wrong_move_judgement")
+    table = pd.DataFrame({"primary": [int(primary[labelled["move_class"] == c].sum()) for c in BAD_MOVES],
+                          "secondary": [int(secondary[labelled["move_class"] == c].sum()) for c in BAD_MOVES]},
+                         index=list(BAD_MOVES))
+    table["either"] = [int((primary | secondary)[labelled["move_class"] == c].sum()) for c in BAD_MOVES]
+    table.loc["total"] = table.sum()
+    return table
+
+
+def primary_by_move_class(labelled: pd.DataFrame) -> pd.DataFrame:
+    """Counts of primary category x engine move class, with totals."""
+    order = [c for c in ("best", "good", *BAD_MOVES) if c in set(labelled["move_class"])]
+    order += sorted(set(labelled["move_class"]) - set(order))
+    table = pd.crosstab(pd.Categorical(labelled["primary"], categories=list(CATEGORIES)),
+                        labelled["move_class"], dropna=False).reindex(columns=order, fill_value=0)
+    table.index, table.columns = list(CATEGORIES), [f"{c} (n={(labelled['move_class'] == c).sum()})" for c in order]
+    table["total"] = table.sum(axis=1)
+    return table
+
+
 def markdown(table: pd.DataFrame, first: str = "category") -> str:
     head = "| " + first + " | " + " | ".join(map(str, table.columns)) + " |"
     lines = [head, "|---|" + "---:|" * len(table.columns)]
@@ -248,7 +295,18 @@ def summary(sheet: pd.DataFrame, test: pd.DataFrame, out_md: Path, out_png: Path
         "## By sample half", "", markdown(tables["half"]), "",
         "## By move class (engine)", "", markdown(tables["move_class"]), "",
         "## Opening vs later", "", markdown(tables["phase"]), "",
+        "## Primary category x move class (counts)", "", markdown(primary_by_move_class(labelled)), "",
         "## Secondary category (optional label)", "", markdown(tables["secondary"]), "",
+        "## From the notes", "",
+        f"Free-text notes of the labeller ({(labelled['note'].str.strip() != '').sum()} of {len(labelled)} "
+        "labelled comments have one), searched case-insensitively. Counts only: no comment text.", "",
+        markdown(note_counts(labelled), first="note contains"), "",
+        "## Wrong move judgement on a bad move, comment starting with \"!\"", "",
+        "Labelled comments with `wrong_move_judgement` as primary or secondary category, on a move the "
+        "engine classes as an inaccuracy, mistake or blunder, whose comment starts with \"!\" "
+        "(praise for a bad move).", "",
+        *([markdown(bang, first="move class"), ""] if (bang := exclaimed_bad_moves(labelled)) is not None
+          else ["n/a: needs the comments (the sheet, or the cached predictions to rebuild it).", ""]),
         "## Example rows (game_id / move_number / mover)", "",
         *[f"- {c}: " + ("; ".join(ids) if ids else "-") for c, ids in examples(labelled).items()], "",
         "## Categories", "", *[f"- `{c}`: {d}" for c, d in CATEGORIES.items()], "",
@@ -257,6 +315,20 @@ def summary(sheet: pd.DataFrame, test: pd.DataFrame, out_md: Path, out_png: Path
     out_md.write_text("\n".join(lines))
     bar_chart(tables["overall"], len(labelled), out_png)
     return "\n".join(lines)
+
+
+def labels_for_summary(sheet_path: Path, labels_path: Path, test: pd.DataFrame, directory: Path) -> pd.DataFrame:
+    """The labels file (the committed record), with the comments rebuilt from the cached
+    predictions when they are available; else the sheet. Refuses a sheet with unexported labels."""
+    if not labels_path.exists():
+        return pd.read_csv(sheet_path, keep_default_na=False, dtype=str)
+    labels = pd.read_csv(labels_path, keep_default_na=False, dtype=str)
+    if sheet_path.exists():
+        sheet = pd.read_csv(sheet_path, keep_default_na=False, dtype=str)
+        if not export_labels(sheet).equals(labels):
+            raise SystemExit(f"the labels in {sheet_path} differ from {labels_path}: run export first")
+        return sheet
+    return rebuild_sheet(labels, test, directory) if directory.exists() else labels
 
 
 def main() -> None:
@@ -275,8 +347,7 @@ def main() -> None:
     test = load_test_set(config)
 
     if args.command == "summary":
-        sheet = pd.read_csv(sheet_path, keep_default_na=False, dtype=str) if sheet_path.exists() \
-            else pd.read_csv(labels_path, keep_default_na=False, dtype=str)  # labels are enough for the summary
+        sheet = labels_for_summary(sheet_path, labels_path, test, directory)
         out = args.out or REPO_ROOT / config["evaluation"]["results_dir"] / "error_analysis.md"
         summary(sheet, test, out, REPO_ROOT / cfg["figure"])
         print(f"wrote {out} and {cfg['figure']}")

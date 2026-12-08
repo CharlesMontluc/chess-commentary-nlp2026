@@ -96,6 +96,9 @@ def test_app_saves_every_change_and_nothing_else(tmp_path, monkeypatch):
 
     copy = tmp_path / "sheet.csv"
     shutil.copy(REAL_SHEET, copy)
+    unlabelled = pd.read_csv(copy, keep_default_na=False, dtype=str)
+    unlabelled.loc[1, LABEL_COLUMNS] = ""  # in the copy only: "Next unlabelled" needs an unlabelled row
+    unlabelled.to_csv(copy, index=False)
     before = pd.read_csv(copy, keep_default_na=False, dtype=str)
     monkeypatch.setenv("ERROR_SHEET", str(copy))
     app = AppTest.from_file(str(REPO_ROOT / "tools" / "error_app.py"), default_timeout=120).run()
@@ -112,3 +115,26 @@ def test_app_saves_every_change_and_nothing_else(tmp_path, monkeypatch):
     next_unlabelled = next(b for b in app.button if b.label == "Next unlabelled ▶")
     next_unlabelled.click().run()
     assert app.session_state.i == 1 and not app.exception
+
+
+def test_summary_note_terms_exclaimed_bad_moves_and_move_class_table(tmp_path):
+    test = pd.DataFrame({"game_id": ["g1", "g2", "g3", "g4", "g5"], "move_number": [5, 20, 31, 8, 40],
+                         "mover": ["white", "black", "white", "black", "white"],
+                         "move_class": ["blunder", "mistake", "best", "inaccuracy", "blunder"],
+                         "early": [True, False, False, True, False]})
+    sheet = pd.DataFrame({
+        "half": ["flagged"] * 3 + ["random"] * 2, "game_id": ["g1", "g2", "g3", "g4", "g5"],
+        "move_number": ["5", "20", "31", "8", "40"], "mover": ["white", "black", "white", "black", "white"],
+        "system": ["flan"] * 5,
+        "comment": ["! secret words", "  ! more secret", "! fine on a best move", "?? no bang", "!? also a bang"],
+        "primary": ["wrong_move_judgement", "repetition_loop", "wrong_move_judgement", "wrong_move_judgement", "other"],
+        "secondary": ["", "wrong_move_judgement", "", "", ""],
+        "note": ["Self-Contradiction here; engine best named", "incoherent", "engine best", "", "engine bestish"]})
+    md = summary(sheet, test, tmp_path / "e.md", tmp_path / "e.png")
+    assert "| self-contradiction or incoherent | 2 | 50.0 |" in md  # 4 notes, case-insensitive
+    assert "| - self-contradiction | 1 | 25.0 |" in md and "| - incoherent | 1 | 25.0 |" in md
+    assert "| engine best (the comment names the engine's best move) | 3 | 75.0 |" in md  # substring: "bestish" too
+    # g1 primary on a blunder, g2 secondary on a mistake; g3 is a best move, g4 has no "!", g5 is "other"
+    assert "| blunder | 1 | 0 | 1 |" in md and "| mistake | 0 | 1 | 1 |" in md and "| total | 1 | 1 | 2 |" in md
+    assert "| wrong_move_judgement | 1 | 1 | 0 | 1 | 3 |" in md  # columns: best, inaccuracy, mistake, blunder, total
+    assert "secret" not in md and "no bang" not in md  # no comment text in the report
