@@ -25,6 +25,7 @@ OUTPUT_PARTS = {"runs", "results", "logs", "last", "last.old"}  # folders of thi
 
 
 def _from_notebook_output(path: Path, input_root: Path) -> bool:
+    """True if the path is inside a notebook-output folder of the input tree."""
     return bool(OUTPUT_PARTS & set(path.relative_to(input_root).parts[:-1]))
 
 
@@ -124,6 +125,7 @@ def run_queue(jobs: list[Job], gpus: list[str], log_dir: Path, hours_left: Calla
     pending, running, codes = list(jobs), {}, {}
 
     def can_start(job: Job) -> bool:
+        """A job can start: its group is free, the jobs it waits for are done, enough session time is left and it is ready."""
         busy_groups = {j.group for j, *_ in running.values() if j.group}
         unfinished = {j.name for j in pending} | {j.name for j, *_ in running.values()}
         return ((job.group is None or job.group not in busy_groups)

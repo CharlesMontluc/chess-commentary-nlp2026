@@ -59,6 +59,7 @@ def ratio_fn(numerators: Sequence[float], denominators: Sequence[float]) -> Scor
     num, den = np.asarray(numerators, dtype=float), np.asarray(denominators, dtype=float)
 
     def score(idx: np.ndarray) -> float:
+        """Ratio of the sums of numerators and denominators over the resampled rows (NaN if the denominator is 0)."""
         total = den[idx].sum()
         return float(num[idx].sum() / total) if total > 0 else float("nan")
 
@@ -94,10 +95,12 @@ def distinct_fn(hyps: Sequence[str], n: int, sample_size: int = 500, n_draws: in
                                  for i in range(len(tokens) - n + 1)], dtype=np.int64))
 
     def ratio(rows: np.ndarray) -> float:
+        """Distinct n-grams over all n-grams of the given rows."""
         grams = np.concatenate([per_row[i] for i in rows])
         return float(len(np.unique(grams)) / len(grams)) if len(grams) else 0.0
 
     def score(idx: np.ndarray) -> float:
+        """Mean distinct-n ratio of a few random draws of rows from the resample (deterministic per resample)."""
         rows = np.unique(idx)
         rng = np.random.default_rng(int(idx.sum()) % 2**32)  # deterministic for a given resample
         size = min(sample_size, int(max_share * len(idx)), len(rows))  # len(idx) = subset size

@@ -1144,3 +1144,26 @@ comparison (1 epoch, one seed).
   603 MB compressed). The container serves the Streamlit health endpoint, finds Debian's
   Stockfish (UCI id "Stockfish 17.1") and comments an example move with the template
   (`DEMO_CHECKPOINT=template`; the Hub model was not downloaded in this check).
+
+## Negation in the checker (measured), docstrings, report compiled locally
+
+- **Negation:** `python -m src.negation_check` -> `results/negation_check.md` (counts only). The
+  checker scores move-quality words without looking at a negation before them. Negated = not,
+  no, never, hardly or n't at most two words before the quality word; longer gaps ("not sure if
+  it was a mistake") are hedges and are not counted.
+  - Human comments: 30 of 12,561 have a scored negated quality claim (15 scored true, 15 false).
+    False-claim rate 11.37% as reported, 11.27% without these claims.
+  - Flan-T5 greedy: 111 comments contain a negated quality phrase, all the self-contradiction
+    "X is a good move, but it is not a good move". The checker scores only the first occurrence
+    of each label, the un-negated one, so no scored claim is negated (false-claim rate 7.87%,
+    unchanged).
+  - Validation labels: none of the 15 hand-labelled move-quality claims is negated.
+  - Effect: below 0.1 point on the human false-claim rate, none on Flan-T5's. Reported numbers
+    unchanged; one sentence added to the report's Limitations (claim extraction) and the README.
+- **Docstrings:** added to the 67 functions and classes of src/, tools/ and app.py that had none
+  (docstring lines only, no code change).
+- **Report compiled locally** with tectonic 0.17 (`tectonic -X compile report/main.tex`). Checked
+  against the Overleaf PDF of 83bb7d0: tectonic also ends the Conclusion on page 10 for that
+  version. The first negation text pushed the Conclusion to page 11; shortened to one sentence,
+  it ends on page 10 again (13 pages with references and appendix, no overfull box). `report.pdf`
+  replaced with this compile.

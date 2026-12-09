@@ -51,6 +51,7 @@ class Position:
     """The three boards of one example (B0, B1, B2) and their features, computed lazily."""
 
     def __init__(self, previous_fen: str, move_uci: str, features: dict) -> None:
+        """Boards before and after the move, the mover and the move in SAN, from the row's FEN, move and features."""
         self.features = features
         self.before = chess.Board(previous_fen)
         self.mover = self.before.turn
@@ -60,6 +61,7 @@ class Position:
 
     @cached_property
     def after_reply(self) -> chess.Board | None:
+        """The board after the engine's reply, or None if there is no legal reply."""
         reply = self.features.get("reply_uci")
         # Missing values come back from parquet/pandas as NaN, not None: test for a string.
         if not isinstance(reply, str) or not self.after.is_legal(chess.Move.from_uci(reply)):
@@ -70,6 +72,7 @@ class Position:
 
     @property
     def boards(self) -> list[chess.Board]:
+        """The boards a claim may refer to: before the move, after it and after the reply."""
         return [b for b in (self.before, self.after, self.after_reply) if b is not None]
 
     @cached_property
@@ -82,14 +85,17 @@ class Position:
 
     @cached_property
     def any_fork(self) -> bool:
+        """Some piece forks two or more targets on one of the boards."""
         return any(fork_targets(b, sq) for b in self.boards for sq in b.piece_map())
 
     @cached_property
     def any_pin(self) -> bool:
+        """Some pin exists on one of the boards."""
         return any(find_pins(b) for b in self.boards)
 
 
 def _is_number(value: object) -> bool:
+    """True unless the value is None or NaN."""
     return value is not None and value == value  # False for None and NaN
 
 
@@ -156,6 +162,7 @@ PIN = re.compile(r"\b(?:un)?pin(?:s|ned|ning)?\b", re.IGNORECASE)
 
 
 def _quality_claims(text: str, pos: Position, thresholds: dict[str, int]) -> list[Claim]:
+    """Move-quality claims: a glyph at the start or after the move, and quality words (first occurrence of each label), checked against the centipawn loss."""
     labels: dict[str, str] = {}
     start = re.match(r"\s*(\?\?|\?!|!\?|!!|\?|!)(?=\s|$)", text)
     if start:
@@ -181,6 +188,7 @@ def _quality_claims(text: str, pos: Position, thresholds: dict[str, int]) -> lis
 
 
 def _check_claims(text: str, pos: Position) -> list[Claim]:
+    """Check claims: escaping a check (true if the mover was in check) and giving check (true if the move checks)."""
     claims = []
     escape = ESCAPE_CHECK.search(text)
     if escape:
@@ -193,11 +201,13 @@ def _check_claims(text: str, pos: Position) -> list[Claim]:
 
 
 def _mate_claims(text: str, pos: Position) -> list[Claim]:
+    """A mate claim (stalemate words ignored), true if some mate is on the board (Position.any_mate)."""
     match = MATE.search(re.sub(r"\bstale\s?mate\w*", " ", text, flags=re.IGNORECASE))
     return [Claim("mate", "mate", match.group(0), pos.any_mate)] if match else []
 
 
 def _material_claims(text: str, pos: Position) -> list[Claim]:
+    """Material claims (wins, loses, sacrifices, takes, optionally a piece), checked from the claim subject's side against the material change over the engine line."""
     f = pos.features
     change = f["material_after_line"] - f["material_before"]  # mover's point of view
     won, lost = list(f["pieces_won_line"]), list(f["pieces_lost_line"])
@@ -228,6 +238,7 @@ def _material_claims(text: str, pos: Position) -> list[Claim]:
 
 
 def _legal_somewhere(san: str, boards: list[chess.Board]) -> bool:
+    """True if the SAN move is legal on one of the boards (0-0 read as O-O)."""
     for board in boards:
         try:
             board.parse_san(san.replace("0", "O"))
@@ -238,6 +249,7 @@ def _legal_somewhere(san: str, boards: list[chess.Board]) -> bool:
 
 
 def _notation_claims(text: str, pos: Position) -> list[Claim]:
+    """One claim per distinct SAN move in the text, true if it is legal before the move, after it or after the reply."""
     mentioned = dict.fromkeys(m.group(0) for m in SAN_MOVE.finditer(text))  # unique, in order
     return [Claim("notation", "move", san, _legal_somewhere(san, pos.boards)) for san in mentioned]
 

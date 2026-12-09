@@ -49,6 +49,7 @@ def compare(a: str, b: str, directory: Path, config: dict) -> tuple[dict, str]:
 
 
 def main() -> None:
+    """Command line: paired test of systems A and B from cached predictions; writes the .md and .json report."""
     parser = argparse.ArgumentParser(description="Paired test of two systems from cached test predictions.")
     parser.add_argument("a", help="system A (difference A - B)")
     parser.add_argument("b", help="system B (the reference)")

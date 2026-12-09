@@ -352,11 +352,13 @@ def train(config: dict, model=None, tokenizer=None) -> Path:
           + (f"resumed at step {state['step']:,}" if resume else "new run"))
 
     def log(entry: dict) -> None:
+        """Print a log entry and append it to the run's log.jsonl."""
         print(" ".join(f"{k} {v:.4g}" if isinstance(v, float) else f"{k} {v}" for k, v in entry.items()), flush=True)
         with open(run / "log.jsonl", "a") as f:
             f.write(json.dumps(entry) + "\n")
 
     def checkpoint() -> None:
+        """Save the resume checkpoint (last/): weights, optimizer, scheduler, scaler, step and random states."""
         save_checkpoint(run / "last", model, tokenizer, {
             "step": state["step"], "best_val_loss": state["best_val_loss"], "config": cfg,
             "optimizer": optimizer.state_dict(), "scheduler": scheduler.state_dict(),

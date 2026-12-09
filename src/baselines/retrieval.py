@@ -37,11 +37,13 @@ def encode_board(fen: str, mover_is_white: bool) -> np.ndarray:
 
 
 def _encode_all(df: pd.DataFrame) -> np.ndarray:
+    """Unit-length board vectors of the positions after the moves, from the mover's side (dot product = cosine)."""
     vectors = np.stack([encode_board(f, m == "white") for f, m in zip(df["fen"], df["mover"])])
     return vectors / np.linalg.norm(vectors, axis=1, keepdims=True)  # unit length: dot = cosine
 
 
 def _signature(df: pd.DataFrame, columns: list[str]) -> pd.Series:
+    """One string key per row joining the given columns (empty keys when no column is given)."""
     return df[columns].astype(str).agg("|".join, axis=1) if columns else pd.Series("", index=df.index)
 
 
@@ -49,6 +51,7 @@ class RetrievalBaseline:
     """Fit on training examples (with engine features), then predict test comments."""
 
     def fit(self, train: pd.DataFrame) -> "RetrievalBaseline":
+        """Index the training rows: exact (position, move) keys, board vectors and the row groups of each signature level. Returns self."""
         train = train.sort_values(["game_id", "move_number", "mover"]).reset_index(drop=True)
         self.comments = train["comment"].tolist()
         keys = position_key(train["previous_fen"], train["move_san"])

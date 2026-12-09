@@ -226,6 +226,7 @@ def evaluate(predictions: dict[str, list[str]], test: pd.DataFrame, config: dict
 
 
 def _fmt(ci: list | tuple, scale: float = 1.0) -> str:
+    """"point [low, high]" of a (point, low, high) triple, scaled; "n/a" if undefined."""
     point, low, high = (v * scale for v in ci)
     return "n/a" if np.isnan(point) else f"{point:.1f} [{low:.1f}, {high:.1f}]"
 
@@ -240,6 +241,7 @@ def markdown_report(results: dict, systems: list[str], extra: str = "") -> str:
              "Values: point estimate [95% bootstrap CI]. 0-1 metrics shown as %.", ""]
 
     def table(title: str, metrics: list[str], subset: str, rows: list[str]) -> None:
+        """Append one Markdown table of the given metrics and subset, one row per system."""
         lines.extend([f"## {title}", "", "| system | " + " | ".join(metrics) + " |",
                       "|---|" + "---:|" * len(metrics)])
         for system in rows:

@@ -91,11 +91,13 @@ def default_checkpoint() -> tuple[str, str]:
 
 @st.cache_resource(show_spinner="Starting Stockfish ...")
 def engine():
+    """The Stockfish process, started once per server process."""
     return open_engine(CONFIG["engine"])
 
 
 @st.cache_resource(show_spinner="Loading the model on the CPU (downloaded from the Hub on first use) ...")
 def commenter(path: str):
+    """The comment writer for a checkpoint path (empty: the template), loaded once per path, with its load time in seconds."""
     start = time.perf_counter()
     loaded = load_commenter(path or None, CONFIG)
     return loaded, time.perf_counter() - start
@@ -103,6 +105,7 @@ def commenter(path: str):
 
 @st.cache_data(show_spinner=False, max_entries=512)
 def best_move(fen: str) -> str | None:
+    """Stockfish's best move in SAN for a position (cached)."""
     return engine_best_move(engine(), chess.Board(fen), CONFIG["engine"])
 
 
@@ -119,6 +122,7 @@ def init_state() -> None:
 
 
 def use_example() -> None:
+    """Callback: load the chosen example position and move."""
     for label, fen, san in EXAMPLES:
         if label == st.session_state.example:
             st.session_state.update(fen=fen, san=san, pending=san, view="After")
@@ -126,12 +130,14 @@ def use_example() -> None:
 
 
 def new_position() -> None:
+    """Callback: a FEN was edited, so leave the example and clear the move and result."""
     st.session_state.example = OWN
     st.session_state.move = CHOOSE
     st.session_state.pop("result", None)
 
 
 def move_chosen() -> None:
+    """Callback: a move was picked from the list; comment it, or clear the result for the placeholder."""
     label = st.session_state.move
     if label == CHOOSE:
         st.session_state.pop("result", None)
@@ -141,6 +147,7 @@ def move_chosen() -> None:
 
 
 def typed_move() -> None:
+    """Callback: a move was typed in SAN; comment it."""
     st.session_state.update(pending=st.session_state.san, view="After")
 
 
@@ -175,6 +182,7 @@ def move_name(board: chess.Board, san: str) -> str:
 
 
 def comment_html(comment: str, claims: list[dict]) -> str:
+    """The comment as HTML with each claim's words coloured by its verdict."""
     if not comment.strip():
         return '<span style="opacity:.6">(empty comment)</span>'
     out = []
@@ -189,6 +197,7 @@ def comment_html(comment: str, claims: list[dict]) -> str:
 
 
 def eval_text(cp: int, mate) -> str:
+    """An evaluation as short text: #, M3, -M2, or pawns with a sign."""
     if mate is not None and not (isinstance(mate, float) and math.isnan(mate)):
         return "#" if mate == 0 else f"M{int(mate)}" if mate > 0 else f"-M{-int(mate)}"
     return f"{cp / 100:+.2f}"
@@ -205,6 +214,7 @@ def eval_bar(label: str, cp: int, mate, mover_white: bool) -> str:
 
 
 def result_card(result, model, compare: tuple[str, list[dict]] | None) -> str:
+    """The HTML card of a result: the comment(s) with coloured claims, legend, move class, evaluation bars and timings."""
     row = result.row
     before = chess.Board(row["previous_fen"])
     mover_white = before.turn == chess.WHITE
@@ -291,6 +301,7 @@ def model_panel():
 
 
 def main() -> None:
+    """The demo page: model panel, position and move inputs, board, and the comment card."""
     st.set_page_config(page_title="Chess move commentary", page_icon="♞", layout="wide")
     st.markdown(CSS, unsafe_allow_html=True)
     init_state()

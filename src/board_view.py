@@ -8,6 +8,7 @@ import chess
 
 
 def missing(value) -> bool:
+    """True for None and NaN (missing values after a parquet round trip)."""
     return value is None or value != value  # NaN after parquet
 
 
@@ -17,6 +18,7 @@ def move_number_text(board: chess.Board, san: str) -> str:
 
 
 def lichess(fen: str) -> str:
+    """Lichess analysis-board URL of a FEN."""
     return "https://lichess.org/analysis/standard/" + fen.replace(" ", "_")
 
 
@@ -43,6 +45,7 @@ def line_san(board: chess.Board, ucis) -> str:
 
 
 def names(values) -> str:
+    """A comma-separated list of the values, or "none"."""
     values = [str(v) for v in (values if values is not None else [])]
     return ", ".join(values) if values else "none"
 
