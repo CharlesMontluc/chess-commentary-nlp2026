@@ -3,7 +3,7 @@
 # The Space repository is assembled by space/stage.sh (this file becomes its Dockerfile).
 FROM python:3.13-slim-trixie
 
-# Stockfish from Debian trixie: version 17, in /usr/games. The dataset features were computed with
+# Stockfish from Debian trixie: version 17.1 (package 17-1), in /usr/games. The dataset features were computed with
 # Stockfish 19, so a few evaluations can differ slightly (see the Space README).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends stockfish \

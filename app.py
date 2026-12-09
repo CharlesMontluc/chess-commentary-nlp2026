@@ -281,7 +281,7 @@ def model_panel():
                             help="Show the template's comment for the same move next to the model's.")
         st.divider()
         try:
-            engine_name = engine().id.get("name", "Stockfish")  # the UCI "id name" line, e.g. "Stockfish 17"
+            engine_name = engine().id.get("name", "Stockfish")  # the UCI "id name" line, e.g. "Stockfish 17.1"
         except RuntimeError:  # Stockfish missing: the main page says so
             engine_name = "Stockfish (not found)"
         st.caption("Models run on the CPU. "

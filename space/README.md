@@ -21,7 +21,7 @@ Stockfish analysis of the move, and a rule-based checker marks each claim in the
   results use plain greedy decoding, which often repeats itself.
 - Code and report: [github.com/CharlesMontluc/chess-commentary-nlp2026](https://github.com/CharlesMontluc/chess-commentary-nlp2026)
 
-**Stockfish version.** This Space uses Stockfish 17 from Debian trixie, not Stockfish 19,
+**Stockfish version.** This Space uses Stockfish 17.1 from Debian trixie, not Stockfish 19,
 which computed the features of the dataset and the reported results. The search settings are
 the same, but a few evaluations, and so a few move classes (best, good, inaccuracy, mistake,
 blunder), can differ from the report.

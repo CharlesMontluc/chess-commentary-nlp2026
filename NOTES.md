@@ -1107,7 +1107,7 @@ comparison (1 epoch, one seed).
   never download or load the real model.
 - **Space:** `chMoGia/chess-commentary`, Docker SDK, port 7860, `space/Dockerfile`:
   `python:3.13-slim-trixie` (pinned, so the Debian Stockfish version is fixed), Stockfish from
-  apt = **Stockfish 17**, not 19 (the dataset's features): a few evaluations and move classes
+  apt = **Stockfish 17.1** (package 17-1), not 19 (the dataset's features): a few evaluations and move classes
   can differ from the report; said in the Space README. CPU-only torch. Runs as user 1000
   (Spaces requirement); the model is downloaded at build time. `space/stage.sh` copies the demo
   code (app.py, src/, configs/, .streamlit/, requirements.txt) and the Space files into
@@ -1133,3 +1133,14 @@ comparison (1 epoch, one seed).
   wheel. Tested.
 - The model is loaded once per process (`st.cache_resource` on `commenter(path)`), on the CPU.
   If the free tier runs out of memory, the fallback is dynamic int8 quantization on CPU (not done).
+
+### Final checks before merging into main
+
+- README restructured to the brief's sections (overview, installation, dataset, model
+  architecture and tuning, training, evaluation with metrics and why, results and ablation tables
+  from `results/kaggle_v5/`, demo, Docker, project structure, limitations, future work,
+  references). Numbers copied from the result files the report cites, none new.
+- Root Dockerfile: `docker build -t chess-commentary-demo .` builds (Docker 29.1, arm64; image
+  603 MB compressed). The container serves the Streamlit health endpoint, finds Debian's
+  Stockfish (UCI id "Stockfish 17.1") and comments an example move with the template
+  (`DEMO_CHECKPOINT=template`; the Hub model was not downloaded in this check).
