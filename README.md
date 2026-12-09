@@ -1,5 +1,7 @@
 # Engine-grounded chess commentary
 
+**Final report:** [report.pdf](report.pdf) (LaTeX source in [report/](report/)).
+
 NLP course final project. Given a chess position (FEN) and a move, generate a short,
 human-style comment such as *"Blunder: drops the knight after Qxf7"*, and check whether
 the comment is factually correct using the Stockfish chess engine.
