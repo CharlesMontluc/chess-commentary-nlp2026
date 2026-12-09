@@ -258,7 +258,7 @@ def model_panel():
     with st.sidebar:
         st.header("Model")
         default, origin = default_checkpoint()
-        path = st.text_input("Checkpoint folder", value=default, key="checkpoint",
+        path = st.text_input("Checkpoint (local folder or Hugging Face id)", value=default, key="checkpoint",
                              help="The best/ folder of a training run, or a Hugging Face model id "
                                   "(user/repo). Empty: the template baseline. Default: --checkpoint, "
                                   "DEMO_CHECKPOINT, demo.checkpoint, else demo.hub_model_id in the config.")
@@ -281,10 +281,10 @@ def model_panel():
                             help="Show the template's comment for the same move next to the model's.")
         st.divider()
         try:
-            engine_name = engine().id.get("name", "Stockfish")
+            engine_name = engine().id.get("name", "Stockfish")  # the UCI "id name" line, e.g. "Stockfish 17"
         except RuntimeError:  # Stockfish missing: the main page says so
             engine_name = "Stockfish (not found)"
-        st.caption("Models run on the CPU (the Mac GPU is never used). "
+        st.caption("Models run on the CPU. "
                    f"{engine_name}: depth {CONFIG['engine']['depth']}, as for the training data "
                    "(computed with Stockfish 19; another version can classify a few moves differently).")
     return model, compare and model.model is not None

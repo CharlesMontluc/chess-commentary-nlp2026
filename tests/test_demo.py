@@ -241,3 +241,13 @@ def test_requirements_torch_lines_are_skipped_by_notebook_and_docker_filters():
     for path in ["notebooks/kaggle_train.ipynb", "notebooks/train_colab.ipynb", "notebooks/train_qwen_colab.ipynb"]:
         assert '^torch( @|==)' in (REPO_ROOT / path).read_text()
     assert (REPO_ROOT / "packages.txt").read_text().split() == ["stockfish"]
+
+
+@needs_stockfish
+def test_sidebar_shows_the_engine_uci_name(engine):
+    from streamlit.testing.v1 import AppTest
+
+    app = AppTest.from_file(str(REPO_ROOT / "app.py"), default_timeout=120).run()
+    assert app.text_input(key="checkpoint").label == "Checkpoint (local folder or Hugging Face id)"
+    caption = next(c.value for c in app.sidebar.caption if c.value.startswith("Models run on the CPU."))
+    assert engine.id["name"] in caption  # from the engine's UCI "id name", e.g. "Stockfish 17"

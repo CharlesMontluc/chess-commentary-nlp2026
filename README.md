@@ -1,6 +1,7 @@
 # Engine-grounded chess commentary
 
 **Final report:** [report.pdf](report.pdf) (LaTeX source in [report/](report/)).
+**Hosted demo:** [chess-commentary.streamlit.app](https://chess-commentary.streamlit.app).
 
 NLP course final project. Given a chess position (FEN) and a move, generate a short,
 human-style comment such as *"Blunder: drops the knight after Qxf7"*, and check whether
@@ -57,7 +58,8 @@ pytest
 
 ## Demo
 
-**Hosted demo:** on Streamlit Community Cloud (link added once deployed), with the model
+**Hosted demo:** [chess-commentary.streamlit.app](https://chess-commentary.streamlit.app) (Streamlit
+Community Cloud, Python 3.13), with the model
 [chMoGia/chess-commentary-flan-t5-base](https://huggingface.co/chMoGia/chess-commentary-flan-t5-base)
 from the Hugging Face Hub, on the CPU. It installs `requirements.txt` (CPU-only torch on Linux
 with Python 3.13) and `packages.txt` (Stockfish from Debian, whose version is not 19: the
