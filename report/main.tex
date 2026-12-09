@@ -690,7 +690,11 @@ complete the learning-rate sweep and train Qwen for the same budget; (5) add a s
 and an informativeness judgement to the error analysis.
 
 \section*{Use of AI tools}
-\textbf{TODO (Charles writes this section).}
+I used two AI tools throughout this project, as allowed for this course. Claude (Anthropic), in a chat interface, helped me choose the topic among several ideas it suggested, plan the work, interpret intermediate results and decide what to do next (for example, keeping greedy decoding as the primary system after the pre-registered rule picked beam search). Claude Code was used in VS Code to write a large portion of the code in this repository from my instructions, and to draft this report, including the related-work search. I reviewed each component through its outputs and tests, checked the results against my expectations and asked for corrections when something was wrong.
+
+My own work was to set the direction and constraints, run all experiments on Colab and Kaggle, review the code's outputs and ask for corrections, and do the manual annotation. I labelled the 105 checker claims and the 120 comments of the error analysis myself in the labelling apps; for many of them, especially the harder cases, I discussed the label with Claude, which proposed a category, and I made the final choice, often against its suggestion. The labels are therefore single-annotator labels made with AI assistance, not fully independent human judgements.
+
+To check the AI's work, every number in this report is linked in the LaTeX source to the result file it comes from, the code is covered by automated tests, and the cited papers were checked to exist. I remain responsible for the content of this report and for any remaining errors.
 
 \bibliographystyle{plainnat}
 \bibliography{references}
