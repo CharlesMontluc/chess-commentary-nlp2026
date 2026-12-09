@@ -104,8 +104,8 @@ Then open http://localhost:8501.
 
 Docker Space files, for anyone who wants to run the demo in Docker (Hugging Face now requires a
 PRO subscription for Docker Spaces, so the hosted demo is on Streamlit Community Cloud instead;
-the same files build locally with `docker build -f space/Dockerfile` from `build/hf-space/`,
-port 7860): `space/Dockerfile` installs Stockfish from Debian trixie
+build locally with `space/stage.sh && docker build -t chess-commentary-space build/hf-space`,
+then `docker run --rm -p 7860:7860 chess-commentary-space`): `space/Dockerfile` installs Stockfish from Debian trixie
 (**Stockfish 17**, not the 19 used for the dataset and the reported results, so a few evaluations
 can differ) and CPU-only PyTorch, and downloads the model from `demo.hub_model_id` at build time.
 `space/stage.sh` assembles the Space repository in `build/hf-space/` (demo code, Dockerfile,
