@@ -1091,3 +1091,25 @@ comparison (1 epoch, one seed).
     checker can see.
 - The display helpers shared with the factuality tool are in `src/board_view.py`
   (`tools/label_app.py` keeps its own copy, unchanged).
+
+## Online demo: Hugging Face model repo and Docker Space
+
+- **Model repo:** `chMoGia/chess-commentary-flan-t5-base` (public, so the Space needs no token):
+  the final Flan-T5 `best/` folder (weights, config, tokenizer) and `space/MODEL_CARD.md` as its
+  README. The local copy was checked to be the final checkpoint: it regenerates the first 3 test
+  comments of the cached greedy predictions exactly (CPU).
+- **Hub fallback:** `demo.hub_model_id` in the config; app.py uses it when the
+  `demo.checkpoint` folder is missing. `load_commenter` accepts a Hub id ("user/repo", not an
+  existing path) and downloads only `*.json` and `*.safetensors`. The Hub repo has no run
+  config.json, so the inputs come from `training.inputs` (engine features and concepts, as the
+  final run). Decoding unchanged: `demo.decoding: greedy_nr3`.
+- **`DEMO_CHECKPOINT=template`** forces the template baseline; the demo tests set it, so they
+  never download or load the real model.
+- **Space:** `chMoGia/chess-commentary`, Docker SDK, port 7860, `space/Dockerfile`:
+  `python:3.13-slim-trixie` (pinned, so the Debian Stockfish version is fixed), Stockfish from
+  apt = **Stockfish 17**, not 19 (the dataset's features): a few evaluations and move classes
+  can differ from the report; said in the Space README. CPU-only torch. Runs as user 1000
+  (Spaces requirement); the model is downloaded at build time. `space/stage.sh` copies the demo
+  code (app.py, src/, configs/, .streamlit/, requirements.txt) and the Space files into
+  `build/hf-space/` (git-ignored), which is uploaded with `hf upload --type space`.
+- Tokens: `hf auth login` in the user's own terminal; nothing stored in the repo.

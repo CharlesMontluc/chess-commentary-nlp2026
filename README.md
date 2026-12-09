@@ -32,6 +32,7 @@ tests/                     pytest unit tests
 models/                    trained model checkpoints (not in git)
 app.py, src/demo.py        Streamlit demo (one move -> comment, Stockfish features, checker verdicts)
 Dockerfile                 demo image (CPU, Stockfish included)
+space/                     Hugging Face Space (Dockerfile, Space README, model card, stage.sh)
 ```
 
 ## Installation
@@ -73,7 +74,9 @@ streamlit run app.py -- --checkpoint models/flan-t5-base_lr3e-05/best  # a train
 
 The default checkpoint is `demo.checkpoint` in `configs/config.yaml`
 (`models/flan-t5-base_lr3e-05/best`, the final Flan-T5: copy it there from Drive), used if the
-folder exists; `--checkpoint` or `DEMO_CHECKPOINT` override it. The demo decodes with
+folder exists, else the same checkpoint from the Hugging Face Hub (`demo.hub_model_id`,
+downloaded once to the Hugging Face cache); `--checkpoint` or `DEMO_CHECKPOINT` override both
+(a folder or a Hub model id; `DEMO_CHECKPOINT=template` forces the template baseline). The demo decodes with
 `greedy_nr3` (greedy, no 3-gram repeated; `demo.decoding`) for readability, because plain greedy
 falls into repetition loops. The reported system is greedy (`demo.decoding: null` to use it). The
 page shows the decoding in the sidebar and under each comment. Without a checkpoint (or if it
@@ -91,6 +94,12 @@ docker run --rm -p 8501:8501 \
 ```
 
 Then open http://localhost:8501.
+
+Hugging Face Space (Docker, port 7860): `space/Dockerfile` installs Stockfish from Debian trixie
+(**Stockfish 17**, not the 19 used for the dataset and the reported results, so a few evaluations
+can differ) and CPU-only PyTorch, and downloads the model from `demo.hub_model_id` at build time.
+`space/stage.sh` assembles the Space repository in `build/hf-space/` (demo code, Dockerfile,
+`space/README.md` with the Space metadata); `space/MODEL_CARD.md` is the model repo's README.
 
 ## Dataset
 

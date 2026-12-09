@@ -158,5 +158,8 @@ demo:                     # Streamlit demo (app.py)
   checkpoint: models/flan-t5-base_lr3e-05/best   # model loaded by default, if the folder exists
                                                  # (else the template baseline); DEMO_CHECKPOINT
                                                  # or --checkpoint override it
+  hub_model_id: chMoGia/chess-commentary-flan-t5-base   # Hugging Face model repo of the same checkpoint,
+                                                 # loaded when the demo.checkpoint folder is missing
+                                                 # (the Space); null = template baseline instead
   decoding: greedy_nr3    # a name in evaluation.decodings; null = training.generation (greedy, the reported
                           # system). greedy_nr3: no repetition loops, for readability (NOTES, run B decision)

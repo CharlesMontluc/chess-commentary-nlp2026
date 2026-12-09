@@ -7,12 +7,21 @@ import shutil
 import chess
 import pytest
 
+import src.demo
 from src.demo import (EXAMPLES, InputError, check_comment, claim_colour, comment_move, demo_device, engine_best_move,
-                      demo_generation, highlight_spans, legal_moves_san, load_commenter, parse_move, parse_position)
+                      demo_generation, highlight_spans, is_hub_id, legal_moves_san, load_commenter, parse_move,
+                      parse_position)
 from src.utils import REPO_ROOT, load_config
 
 CONFIG = load_config()
 needs_stockfish = pytest.mark.skipif(shutil.which(CONFIG["engine"]["path"]) is None, reason="Stockfish not installed")
+
+
+@pytest.fixture(autouse=True)
+def template_by_default(monkeypatch):
+    """App tests use the template baseline unless a test sets DEMO_CHECKPOINT: no local model,
+    no download of demo.hub_model_id."""
+    monkeypatch.setenv("DEMO_CHECKPOINT", "template")
 
 
 @pytest.fixture(scope="module")
@@ -190,3 +199,24 @@ def test_demo_decoding_comes_from_the_config():
     assert generation == CONFIG["training"]["generation"] and name == "greedy"
     with pytest.raises(SystemExit, match="not one of"):
         demo_generation({**CONFIG, "demo": {"decoding": "beam99"}})
+
+
+def test_hub_model_ids_are_told_apart_from_local_paths(tmp_path):
+    assert is_hub_id("chMoGia/chess-commentary-flan-t5-base")
+    assert not is_hub_id("models/flan-t5-base_lr3e-05/best") and not is_hub_id("./a/b") and not is_hub_id("a/")
+    (tmp_path / "user").mkdir()
+    (tmp_path / "user" / "repo").mkdir()
+    assert not is_hub_id(str(tmp_path / "user" / "repo"))
+
+
+def test_hub_model_id_loads_the_downloaded_checkpoint(tmp_path, monkeypatch):
+    best = tiny_checkpoint(tmp_path)
+    (best.parent / "config.json").unlink()  # the Hub repo holds only best/: settings from the config
+    monkeypatch.setattr(src.demo, "hub_folder", lambda repo_id: best)
+    commenter = load_commenter("user/tiny-model", CONFIG)
+    assert commenter.name == "user/tiny-model" and commenter.decoding == CONFIG["demo"]["decoding"]
+    assert commenter.settings["inputs"] == CONFIG["training"]["inputs"]
+
+
+def test_config_has_a_hub_fallback_for_the_space():
+    assert is_hub_id(CONFIG["demo"]["hub_model_id"])

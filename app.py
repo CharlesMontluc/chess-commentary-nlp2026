@@ -3,7 +3,7 @@
 Run from the repository root:
     streamlit run app.py                                         # default model (config demo.checkpoint)
     streamlit run app.py -- --checkpoint models/<run>/best      # another checkpoint (CPU)
-or set DEMO_CHECKPOINT (Docker). Without a checkpoint the template baseline writes the comment.
+or set DEMO_CHECKPOINT (Docker; "template" forces the baseline). Without a checkpoint the template baseline writes the comment.
 Models run on the CPU (src/demo.py). Needs Stockfish (on PATH, or STOCKFISH_PATH).
 """
 
@@ -69,17 +69,23 @@ CSS = """
 
 def default_checkpoint() -> tuple[str, str]:
     """(path, where it comes from): --checkpoint after `--`, else DEMO_CHECKPOINT, else the
-    config's demo.checkpoint if that folder exists, else none (template baseline)."""
+    config's demo.checkpoint if that folder exists, else the Hub model demo.hub_model_id (the
+    Space), else none (template baseline)."""
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--checkpoint", default="")
     args, _ = parser.parse_known_args()
     if args.checkpoint:
         return args.checkpoint, "--checkpoint"
+    if os.environ.get("DEMO_CHECKPOINT") == "template":  # force the template baseline (tests)
+        return "", "DEMO_CHECKPOINT"
     if os.environ.get("DEMO_CHECKPOINT"):
         return os.environ["DEMO_CHECKPOINT"], "DEMO_CHECKPOINT"
     configured = (CONFIG.get("demo") or {}).get("checkpoint")
     if configured and (REPO_ROOT / configured).is_dir():
         return str(REPO_ROOT / configured), "config"
+    hub_id = (CONFIG.get("demo") or {}).get("hub_model_id")
+    if hub_id:
+        return hub_id, "config (demo.hub_model_id)"
     return "", f"config ({configured} not found)" if configured else "none"
 
 
@@ -88,7 +94,7 @@ def engine():
     return open_engine(CONFIG["engine"])
 
 
-@st.cache_resource(show_spinner="Loading the model on the CPU ...")
+@st.cache_resource(show_spinner="Loading the model on the CPU (downloaded from the Hub on first use) ...")
 def commenter(path: str):
     start = time.perf_counter()
     loaded = load_commenter(path or None, CONFIG)
@@ -253,8 +259,9 @@ def model_panel():
         st.header("Model")
         default, origin = default_checkpoint()
         path = st.text_input("Checkpoint folder", value=default, key="checkpoint",
-                             help="The best/ folder of a training run. Empty: the template baseline. "
-                                  "Default: --checkpoint, DEMO_CHECKPOINT or demo.checkpoint in the config.")
+                             help="The best/ folder of a training run, or a Hugging Face model id "
+                                  "(user/repo). Empty: the template baseline. Default: --checkpoint, "
+                                  "DEMO_CHECKPOINT, demo.checkpoint, else demo.hub_model_id in the config.")
         try:
             model, load_seconds = commenter(path.strip())
         except (InputError, OSError, ValueError, RuntimeError) as error:

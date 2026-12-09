@@ -196,20 +196,39 @@ def demo_generation(config: dict) -> tuple[str, dict]:
     return name, decodings[name]
 
 
+def is_hub_id(checkpoint: str) -> bool:
+    """A Hugging Face model id ("user/repo") that is not a local path."""
+    parts = checkpoint.split("/")
+    return (len(parts) == 2 and all(parts) and not checkpoint.startswith((".", "~"))
+            and not Path(checkpoint).expanduser().exists())
+
+
+def hub_folder(repo_id: str) -> Path:
+    """The local copy of a Hub model repo (downloaded once into the Hugging Face cache)."""
+    from huggingface_hub import snapshot_download
+
+    try:
+        return Path(snapshot_download(repo_id, allow_patterns=["*.json", "*.safetensors"]))
+    except Exception as error:  # network, missing or private repo
+        raise InputError(f"Could not download {repo_id} from the Hugging Face Hub ({error}).") from None
+
+
 def load_commenter(checkpoint: str | Path | None, config: dict) -> Commenter:
-    """The template baseline (no checkpoint), or a local checkpoint folder (best/ of a run).
-    The run's settings (inputs, token limits, model kind) come from the run's config.json next
-    to the folder, else from the current training config; decoding: demo_generation."""
+    """The template baseline (no checkpoint), a local checkpoint folder (best/ of a run), or a
+    Hugging Face model id ("user/repo", downloaded to the cache). The run's settings (inputs,
+    token limits, model kind) come from the run's config.json next to the folder, else from the
+    current training config; decoding: demo_generation."""
     if not checkpoint:
         return Commenter("template", "Template baseline: rules over the Stockfish features (no model).",
                          "0 parameters (rule-based)")
-    folder = Path(checkpoint).expanduser()
+    hub_id = str(checkpoint) if is_hub_id(str(checkpoint)) else ""
+    folder = hub_folder(hub_id) if hub_id else Path(checkpoint).expanduser()
     if not folder.is_dir():
         raise InputError(f"Checkpoint folder not found: {folder}")
     if not any(folder.glob("*.safetensors")):
         raise InputError(f"No model weights (*.safetensors) in {folder}: give a best/ folder of a training run.")
     run_config = folder.parent / "config.json"
-    saved = json.loads(run_config.read_text()) if run_config.exists() else {}
+    saved = json.loads(run_config.read_text()) if run_config.exists() and not hub_id else {}
     if "inputs" not in saved:  # e.g. only the best/ files were copied
         saved = dict(config["training"])
     decoding, generation = demo_generation(config)
@@ -221,8 +240,8 @@ def load_commenter(checkpoint: str | Path | None, config: dict) -> Commenter:
     model, tokenizer = load_model(folder, settings, trainable=False)
     model.to(device).eval()
     n_params = sum(p.numel() for p in model.parameters())
-    name = folder.parent.name if folder.name == "best" else folder.name
-    return Commenter(name, f"Checkpoint {folder} ({settings['model']}, {device})",
+    name = hub_id or (folder.parent.name if folder.name == "best" else folder.name)
+    return Commenter(name, f"Checkpoint {hub_id or folder} ({settings['model']}, {device})",
                      f"{n_params / 1e6:,.1f} M parameters, {folder_size_mb(folder):,.0f} MB on disk",
                      model, tokenizer, settings, device, decoding)
 
