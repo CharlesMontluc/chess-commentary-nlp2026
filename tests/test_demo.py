@@ -220,3 +220,24 @@ def test_hub_model_id_loads_the_downloaded_checkpoint(tmp_path, monkeypatch):
 
 def test_config_has_a_hub_fallback_for_the_space():
     assert is_hub_id(CONFIG["demo"]["hub_model_id"])
+
+
+def test_stockfish_path_falls_back_to_debian_location(monkeypatch, tmp_path):
+    monkeypatch.delenv("STOCKFISH_PATH", raising=False)
+    fake = tmp_path / "stockfish"
+    fake.write_text("")
+    monkeypatch.setattr(src.demo, "DEBIAN_STOCKFISH", str(fake))
+    assert src.demo.stockfish_path({"path": "no-such-engine-xyz"}) == str(fake)  # not on PATH: apt's location
+    monkeypatch.setenv("STOCKFISH_PATH", "/opt/sf")
+    assert src.demo.stockfish_path({"path": "no-such-engine-xyz"}) == "/opt/sf"
+
+
+def test_requirements_torch_lines_are_skipped_by_notebook_and_docker_filters():
+    import re
+
+    lines = [line for line in (REPO_ROOT / "requirements.txt").read_text().splitlines() if line.startswith("torch")]
+    assert len(lines) == 2 and any("%2Bcpu" in line for line in lines)  # CPU wheel for the hosted demo
+    assert all(re.match(r"^torch( @|==)", line) for line in lines)  # what the notebooks and Dockerfiles drop
+    for path in ["notebooks/kaggle_train.ipynb", "notebooks/train_colab.ipynb", "notebooks/train_qwen_colab.ipynb"]:
+        assert '^torch( @|==)' in (REPO_ROOT / path).read_text()
+    assert (REPO_ROOT / "packages.txt").read_text().split() == ["stockfish"]

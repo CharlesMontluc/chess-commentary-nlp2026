@@ -1113,3 +1113,23 @@ comparison (1 epoch, one seed).
   code (app.py, src/, configs/, .streamlit/, requirements.txt) and the Space files into
   `build/hf-space/` (git-ignored), which is uploaded with `hf upload --type space`.
 - Tokens: `hf auth login` in the user's own terminal; nothing stored in the repo.
+
+### Hosting: Streamlit Community Cloud instead of a Hugging Face Space
+
+- **Model repo uploaded** (`chMoGia/chess-commentary-flan-t5-base`, public; weights size checked
+  on the Hub). **Space refused:** Hugging Face answered 402, Docker and Gradio Spaces on free CPU
+  now need a PRO subscription. Decision: no paid plan; host on Streamlit Community Cloud from the
+  GitHub repo, model still from the Hub (`demo.hub_model_id`). The `space/` Docker files stay for
+  Docker users.
+- **`packages.txt`:** `stockfish` from apt. Debian installs it in `/usr/games`, which is not on
+  PATH there, so `stockfish_path` falls back to `/usr/games/stockfish` when the configured binary
+  is not found. The sidebar shows the engine's own name and version, since it is not 19.
+- **CPU-only torch in `requirements.txt`:** a direct link to the PyTorch CPU wheel (2.15.0+cpu,
+  cp313, manylinux x86-64; 210 MB instead of the CUDA build and its libraries), with environment
+  markers so that it applies only on Linux x86-64 with Python 3.13; elsewhere (Mac) plain
+  `torch==2.15.0`. A direct URL, not `--extra-index-url`, so the other pinned packages keep
+  coming from PyPI whatever the installer (pip or uv). The Colab/Kaggle notebooks and the
+  Dockerfiles now skip both torch lines (`^torch( @|==)`), so a GPU notebook never gets the CPU
+  wheel. Tested.
+- The model is loaded once per process (`st.cache_resource` on `commenter(path)`), on the CPU.
+  If the free tier runs out of memory, the fallback is dynamic int8 quantization on CPU (not done).

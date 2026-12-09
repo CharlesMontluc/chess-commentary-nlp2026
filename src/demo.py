@@ -10,6 +10,7 @@ the rest in 8 GB of shared memory.
 
 import json
 import os
+import shutil
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -83,9 +84,18 @@ def parse_move(board: chess.Board, san: str) -> chess.Move:
 # ---------------------------------------------------------------------------
 
 
+DEBIAN_STOCKFISH = "/usr/games/stockfish"  # apt's location, not on PATH (Streamlit Community Cloud)
+
+
 def stockfish_path(engine_cfg: dict) -> str:
-    """The Stockfish binary: STOCKFISH_PATH, else the config's (on PATH by default)."""
-    return os.environ.get("STOCKFISH_PATH", engine_cfg["path"])
+    """The Stockfish binary: STOCKFISH_PATH, else the config's (on PATH by default), else
+    Debian's /usr/games/stockfish if it exists."""
+    if os.environ.get("STOCKFISH_PATH"):
+        return os.environ["STOCKFISH_PATH"]
+    configured = engine_cfg["path"]
+    if shutil.which(configured) is None and Path(DEBIAN_STOCKFISH).is_file():
+        return DEBIAN_STOCKFISH
+    return configured
 
 
 def open_engine(engine_cfg: dict) -> chess.engine.SimpleEngine:

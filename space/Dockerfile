@@ -23,7 +23,7 @@ COPY --chown=user requirements.txt .
 # torch: the CPU build (no CUDA libraries); the rest: what the app imports (no notebooks,
 # plotting, dataset download, BERTScore or tests)
 RUN pip install --no-cache-dir --user torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu \
- && grep -vE "^(torch|jupyter|ipykernel|nbconvert|matplotlib|datasets|bert-score|pytest)==" requirements.txt > /tmp/requirements-demo.txt \
+ && grep -vE "^(torch( @|==)|(jupyter|ipykernel|nbconvert|matplotlib|datasets|bert-score|pytest)==)" requirements.txt > /tmp/requirements-demo.txt \
  && pip install --no-cache-dir --user -r /tmp/requirements-demo.txt
 
 COPY --chown=user configs/ configs/

@@ -280,8 +280,13 @@ def model_panel():
         compare = st.toggle("Compare with the template baseline", key="compare", disabled=model.model is None,
                             help="Show the template's comment for the same move next to the model's.")
         st.divider()
-        st.caption("Models run on the CPU (the Mac GPU is never used). Stockfish: depth "
-                   f"{CONFIG['engine']['depth']}, as for the training data.")
+        try:
+            engine_name = engine().id.get("name", "Stockfish")
+        except RuntimeError:  # Stockfish missing: the main page says so
+            engine_name = "Stockfish (not found)"
+        st.caption("Models run on the CPU (the Mac GPU is never used). "
+                   f"{engine_name}: depth {CONFIG['engine']['depth']}, as for the training data "
+                   "(computed with Stockfish 19; another version can classify a few moves differently).")
     return model, compare and model.model is not None
 
 

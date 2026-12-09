@@ -32,7 +32,8 @@ tests/                     pytest unit tests
 models/                    trained model checkpoints (not in git)
 app.py, src/demo.py        Streamlit demo (one move -> comment, Stockfish features, checker verdicts)
 Dockerfile                 demo image (CPU, Stockfish included)
-space/                     Hugging Face Space (Dockerfile, Space README, model card, stage.sh)
+packages.txt               apt packages for Streamlit Community Cloud (Stockfish)
+space/                     Docker Space files (Dockerfile, Space README, model card, stage.sh)
 ```
 
 ## Installation
@@ -55,6 +56,12 @@ pytest
 ```
 
 ## Demo
+
+**Hosted demo:** on Streamlit Community Cloud (link added once deployed), with the model
+[chMoGia/chess-commentary-flan-t5-base](https://huggingface.co/chMoGia/chess-commentary-flan-t5-base)
+from the Hugging Face Hub, on the CPU. It installs `requirements.txt` (CPU-only torch on Linux
+with Python 3.13) and `packages.txt` (Stockfish from Debian, whose version is not 19: the
+sidebar shows the version in use, and a few move classes can differ from the report).
 
 A Streamlit page. It opens on an example move already commented. Choose an example position or
 paste a FEN, then pick the move from the list of legal moves (★ marks Stockfish's best), or type it
@@ -95,7 +102,10 @@ docker run --rm -p 8501:8501 \
 
 Then open http://localhost:8501.
 
-Hugging Face Space (Docker, port 7860): `space/Dockerfile` installs Stockfish from Debian trixie
+Docker Space files, for anyone who wants to run the demo in Docker (Hugging Face now requires a
+PRO subscription for Docker Spaces, so the hosted demo is on Streamlit Community Cloud instead;
+the same files build locally with `docker build -f space/Dockerfile` from `build/hf-space/`,
+port 7860): `space/Dockerfile` installs Stockfish from Debian trixie
 (**Stockfish 17**, not the 19 used for the dataset and the reported results, so a few evaluations
 can differ) and CPU-only PyTorch, and downloads the model from `demo.hub_model_id` at build time.
 `space/stage.sh` assembles the Space repository in `build/hf-space/` (demo code, Dockerfile,
