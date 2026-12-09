@@ -88,39 +88,33 @@ it cannot see (Section~\ref{sec:errors}).
 % ---------------------------------------------------------------------------
 
 \paragraph{Chess commentary generation.}
-\citet{jhamtani2018chess} collected move-by-move commentary from the GameKnot forum and trained
-neural generators on board and move features. They noted that BLEU barely separates systems and
-relied on human evaluation. \citet{zang2019chess} trained a neural chess engine jointly with the
-generator, so that board representations useful for move prediction inform the comment.
-\citet{lee2022chess} conditioned a language model on the output of a symbolic engine instead of on
-hand-built features, and human judges preferred its comments to earlier baselines.
-\citet{kim2025concept} prioritise engine-derived concepts for an LLM and propose an LLM-based
-evaluator of informativeness and fluency. Our setting is closest to \citet{lee2022chess}: engine
-facts serialised as text. We differ in measuring factuality automatically, claim by claim, against
-the same engine, and in validating that measurement with hand labels.
+\citet{jhamtani2018chess} collected move-by-move commentary from the GameKnot forum, trained
+generators on board and move features, and relied on human evaluation because BLEU barely separates
+systems. \citet{zang2019chess} trained a neural chess engine jointly with the generator.
+\citet{lee2022chess} conditioned a language model on the output of a symbolic engine, and human
+judges preferred its comments. \citet{kim2025concept} prioritise engine-derived concepts for an
+LLM and propose an LLM-based evaluator. Our setting is closest to \citet{lee2022chess}; we differ
+in measuring factuality claim by claim against the same engine, and in validating that measurement
+with hand labels.
 
 \paragraph{Data-to-text generation and its evaluation.}
-\citet{wiseman2017challenges} showed that neural generators for sports summaries produce fluent
-text that often contradicts the input records, and proposed extractive evaluation of the facts a
-summary states. \citet{puduppully2019content} added explicit content selection and planning.
-\citet{dhingra2019parent} argued that references diverge from the input and proposed PARENT, which
-rewards n-grams supported by the table. \citet{dusek2020nli} detect omissions and hallucinations
-with natural language inference between data and text. Our checker follows the extractive line of
-\citet{wiseman2017challenges}: claims are extracted with rules and checked against structured
-engine data. Its validation follows the observation that the extraction step is the main source of
-errors.
+\citet{wiseman2017challenges} showed that neural sports summaries often contradict the input
+records, and proposed extractive evaluation of the facts a summary states.
+\citet{puduppully2019content} added content selection and planning. \citet{dhingra2019parent}
+proposed PARENT, which rewards n-grams supported by the table, and \citet{dusek2020nli} detect
+omissions and hallucinations with natural language inference. Our checker follows the extractive
+line: claims are extracted with rules and checked against structured engine data.
 
 \paragraph{Factuality and hallucination.}
-\citet{maynez2020faithfulness} found that abstractive summaries frequently contain content not
-supported by the source, and that overlap metrics correlate poorly with faithfulness.
-\citet{kryscinski2020factcc} trained a classifier of factual consistency on synthetic errors.
-\citet{ji2023hallucination} survey hallucination across generation tasks. Chess is a domain where
-many claims can be verified exactly, which avoids a learned judge.
+\citet{maynez2020faithfulness} found that abstractive summaries often contain unsupported content
+and that overlap metrics correlate poorly with faithfulness. \citet{kryscinski2020factcc} trained a
+factual-consistency classifier; \citet{ji2023hallucination} survey hallucination. In chess many
+claims can be verified exactly, without a learned judge.
 
 \paragraph{Models, decoding and evaluation.}
 We fine-tune Flan-T5~\citep{chung2022flan}, an instruction-tuned T5~\citep{raffel2020t5}, and
 Qwen2.5-0.5B-Instruct~\citep{qwen2024qwen25} with LoRA~\citep{hu2022lora}. Greedy and beam search
-are known to produce repetitive text, and sampling trades this for
+produce repetitive text, and sampling trades this for
 incoherence~\citep{holtzman2020degeneration,welleck2020unlikelihood}. We measure diversity with
 distinct-$n$~\citep{li2016diversity}. Reference overlap is measured with BLEU~\citep{papineni2002bleu},
 chrF~\citep{popovic2015chrf}, ROUGE-L~\citep{lin2004rouge} and BERTScore~\citep{zhang2020bertscore}.
@@ -600,15 +594,13 @@ The examples below are Flan-T5 outputs (no human comment is quoted).
 phrase: \model{! I'm not sure why he played this, but I'm not sure if it was a mistake. I'm not sure
 if it was a mistake, but I'm not sure.} % source: error sample, game_1936 / 44 / black
 The move was the engine's choice, so the ``!'' is a true move-quality claim. The checker also reads
-the hedged ``mistake'' as a judgement of the move and calls it false, which is why this comment is in
-the flagged half: an extraction error on model output, of the kind the hand labels found in human
-text. Either way the comment says nothing about the move. The hedging phrase is typical of forum
-comments, and greedy decoding falls into it repeatedly.
+the hedged ``mistake'' as a judgement and calls it false, which put this comment in the flagged
+half: an extraction error of the kind the hand labels found in human text. Either way the comment
+says nothing about the move.
 
 \paragraph{Self-contradiction.} \model{h6 is a good move, but it is not a good move.} % source: error sample, game_17880 / 9 / black
 The move was the engine's choice, so the first clause is a true move-quality claim. The negated
-clause is not extracted as a claim, so the checker counts this comment as correct. A longer version
-alternates ``mistake'', ``good move'' and ``bad move'' in two sentences. % source: error sample, game_49694 / 5 / white
+clause is not extracted as a claim, so the checker counts this comment as correct.
 
 \paragraph{Right idea, wrong piece.} \model{! pinning the rook to the king.} % source: error sample, game_26721 / 21 / white
 The move does create a pin, but on a bishop. Because pin claims are checked leniently (some pin
@@ -617,27 +609,19 @@ The ``!'' on what was an inaccuracy is, correctly, a false claim.
 
 \paragraph{Invented tactics.} \model{?? I thought that he would have a mate in two, but I thought that
 he would have a mate in three.} % source: error sample, game_60067 / 23 / black
-No mate exists in the engine analysis, and the checker calls the mate claim false, but mate claims
-count only when verified true, so it does not enter the false-claim rate; the comment is flagged by
-its ``??'', which is too harsh for a mistake. The wording is hypothetical (``I thought that he
+No mate exists, and the checker calls the mate claim false, but mate claims count only when
+verified true; the comment is flagged by its ``??'', too harsh for a mistake. The wording is hypothetical (``I thought that he
 would''), exactly the construction that caused most extraction errors in the hand labels
 (Section~\ref{sec:checker}). A checker that skipped hypotheticals would miss this invented mate, and
 one that counted them would penalise correct ``if \ldots then'' analysis in human comments.
 
-\paragraph{Correct and useful.} The best outputs are short and concrete: \model{! mate in one!} % source: error sample, game_20866 / 15 / black
-for a move after which mate in one follows, or \model{a4 is a good move, but I think it is better to play
-Bxe4 instead.}, % source: error sample, game_13237 / 32 / white
-which names the engine's best move. These show that the features are usable when the model commits
-to them.
-
 \subsection{Failure modes}
 
-Three failure modes stand out. \textbf{(1) Degenerate decoding}: greedy decoding falls into
-frequent forum phrases (Section~\ref{sec:decoding}). \textbf{(2) Hedged non-commitment}: the model imitates the hedging
-style of forum comments (``I'm not sure why'') instead of using the engine facts it was given. This
-keeps the false-claim rate low and the usefulness lower. \textbf{(3) Ungrounded tactical
-vocabulary}: words like ``pin'', ``skewer'' and ``mate'' are produced with the right flavour but the
-wrong object, and are checked only leniently. Move judgements, the one error class the main metric
+Three failure modes stand out. \textbf{(1) Degenerate decoding} into frequent forum phrases
+(Section~\ref{sec:decoding}). \textbf{(2) Hedged non-commitment}: the model imitates forum hedging
+(``I'm not sure why'') instead of using the engine facts, which keeps the false-claim rate low and
+the usefulness lower. \textbf{(3) Ungrounded tactical vocabulary}: ``pin'', ``skewer'' and ``mate''
+appear with the right flavour but the wrong object, and are checked only leniently. Move judgements, the one error class the main metric
 measures well, are the least frequent of the serious errors in random output.
 
 % ---------------------------------------------------------------------------
@@ -649,8 +633,7 @@ Three results recur. First, in three separate comparisons a reference-overlap me
 factuality gets worse: removing the engine features (chrF), raising the learning rate (chrF), and
 beam search with nr3 (BLEU, BERTScore). % source: results/kaggle_v5/ablations_subset3000.md, results/kaggle_b/beam4_nr3_vs_greedy.md
 Second, validation loss chose the less factual learning rate. Third, a precise checker with low
-coverage needs an error analysis next to it: the false-claim rate is honest about what it measures,
-but most failures are outside it.
+coverage needs an error analysis next to it: most failures are outside what it measures.
 
 \subsection{Limitations}\label{sec:limits}
 
@@ -658,13 +641,12 @@ but most failures are outside it.
 \item \textbf{Concept leakage.} Concepts are LLM labels derived from the reference comment. The
 final models use them, so their reference-overlap scores are upper bounds. The ablation suggests
 their factuality does not depend on them, but this was not measured on the final models.
-\item \textbf{Incomplete learning-rate sweep.} The free GPU quota ran out after the first of three
-sweep runs, so the final learning rate ($3\times10^{-5}$) was not selected. The only learning-rate
-evidence is the 1-epoch ablation. Qwen used a single standard LoRA learning rate and 1 epoch against
-3 for Flan-T5, so the model comparison mixes architecture and budget.
+\item \textbf{Incomplete tuning.} The learning rate was not selected by a sweep
+(Section~\ref{sec:results}), and Qwen trained for 1 epoch against 3 for Flan-T5, so the model
+comparison mixes architecture and budget.
 \item \textbf{Ablation budget.} Ablations train for 1 epoch on a 15,001-row subset % source: NOTES.md (Reduced plan, final version)
 and are tested on 3,000 rows, with one seed each: the paired tests cover test-row variation, not
-training variation, and effects may differ after full training.
+training variation.
 \item \textbf{The $\pm$1000 cap.} Clipping makes a move from an already losing position that allows
 mate in one a \emph{mistake}, not a blunder, and in clearly won or lost positions most moves become
 ``good''. % source: data/annotations/error_labels.csv (note on game_44016); NOTES.md (Step 0)
@@ -672,21 +654,20 @@ The hand labels also record a mate-in-three blunder classed as a mistake (centip
 \item \textbf{The 4-ply window.} Material won beyond the move plus 4 plies of the engine line is not
 seen: of the checker's three errors on real claims, two were material won outside this window and
 one a mate further away than it checks. % source: NOTES.md (Hand labels: results)
-\item \textbf{Claim extraction.} Hypotheticals, variations and negations are extracted as claims;
-this is why check, mate and material count only when verified. The validation used human and
-retrieved text, which may contain more hypotheticals than model output, and 15 claims per kind only
-bound an error rate to about 20\% at 95\%. % source: NOTES.md (Factuality metric, small sample)
-\item \textbf{Noisy references.} Forum comments are informal, sometimes wrong (11.4\% contain a
-false main claim), % source: results/kaggle_v5/test_results.md
-and diverse, which limits every reference-overlap metric.
+\item \textbf{Claim extraction.} Hypotheticals, variations and negations are extracted as claims,
+hence check, mate and material count only when verified. The validation used human and retrieved
+text, and 15 claims per kind only bound an error rate to about 20\% at 95\%. % source: NOTES.md (Factuality metric, small sample)
+\item \textbf{Noisy references.} Forum comments are informal, diverse and sometimes wrong
+(11.4\% contain a false main claim), % source: results/kaggle_v5/test_results.md
+which limits every reference-overlap metric.
 \item \textbf{Error-analysis scale.} 120 comments, one annotator, no agreement measure; the
 random-half intervals are wide (49\% to 73\% for the loop rate). % source: results/error_analysis.md
 \end{itemize}
 
 \paragraph{Ethical considerations.}
 The data are public forum-style comments of unstated origin (the dataset card names no source); we commit no comment text (only row ids and
-labels) and quote none here. Confident false judgements can mislead learners: the false-claim rate
-makes this measurable, and the demo shows the checker's verdict on every claim. The LLM concept
+labels) and quote none here. Confident false judgements can mislead learners; the demo shows the checker's verdict on every
+claim. The LLM concept
 labels were not validated. Compute was a few hours of free-tier GPUs.
 
 % ---------------------------------------------------------------------------
