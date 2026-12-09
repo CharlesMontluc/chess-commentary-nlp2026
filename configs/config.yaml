@@ -52,6 +52,28 @@ evaluation:               # src/evaluate.py
   bertscore_model: roberta-large
   results_dir: results
   labels_per_kind: 15     # claims per claim kind in the hand-labelling sample
+  test_subset: 3000       # fixed random test rows (global seed) for the ablations (--test-subset)
+  decodings:              # decoding ablation (--decodings): model.generate settings, max 128 new tokens each
+    greedy: {num_beams: 1, max_new_tokens: 128}                       # = training.generation
+    beam4: {num_beams: 4, max_new_tokens: 128}
+    top_p0.9: {do_sample: true, top_p: 0.9, top_k: 0, max_new_tokens: 128}  # nucleus sampling (top_k 0 = off), seeded
+    # run B: repetition controls (greedy repeats itself: distinct-2 6.7% against 78% for humans)
+    greedy_nr3: {num_beams: 1, no_repeat_ngram_size: 3, max_new_tokens: 128}       # no 3-gram twice in a comment
+    greedy_nr3_rp1.2: {num_beams: 1, no_repeat_ngram_size: 3, repetition_penalty: 1.2, max_new_tokens: 128}
+    beam4_nr3: {num_beams: 4, no_repeat_ngram_size: 3, max_new_tokens: 128}
+  decoding_choice:        # src/decoding_choice.py: the decoding of the final Flan-T5 on the full test split
+    candidates: [greedy_nr3, greedy_nr3_rp1.2, beam4_nr3]
+    min_distinct2_ratio: 3.0   # qualifies if its distinct-2 is at least 3 x greedy's; then lowest false-claim rate
+
+error_analysis:           # hand-labelled error categories of the final Flan-T5 (src/error_analysis.py, tools/error_app.py)
+  sample: data/annotations/error_sample.csv       # sheet with the comments: git-ignored
+  labels: data/annotations/error_labels.csv       # ids + labels only: committed
+  predictions_dir: results/kaggle_v5/predictions  # cached full-test predictions (src/predict.py)
+  model: flan-t5-base_lr3e-05     # the primary system: greedy (version 5); run B's choice not adopted (NOTES)
+  compare: Qwen2.5-0.5B-Instruct_lr0.0002_fp32    # shown next to it, not labelled
+  n_flagged: 60                   # rows with a false main claim (checker)
+  n_random: 60                    # random rows (drawn first, the same for any model)
+  figure: results/figures/error_categories.png
 
 annotations:              # hand labels of the factuality checker (src/annotations.py)
   sample: data/annotations/factuality_sample.csv   # full sheet with comments: git-ignored
@@ -63,6 +85,7 @@ training:                 # src/train.py (seq2seq fine-tuning, Flan-T5)
   output_dir: models      # on Colab: a Google Drive folder (--output-dir), so runs survive a disconnect
   data:
     mode: truncate        # long_comments mode of the training data (ablation: drop)
+    subset_rows: null     # train on the games of a fixed random subset (ablations); null = all rows
     clean: true           # train on clean rows only (ablation: false = raw)
     val_mode: drop        # validation = clean val of this mode, the same for every run (mirrors the test set)
   inputs:                 # src/inputs.py (ablations: set one to false)
@@ -70,16 +93,19 @@ training:                 # src/train.py (seq2seq fine-tuning, Flan-T5)
     concepts: true
   max_source_tokens: 256
   max_target_tokens: 128  # comments have at most 80 words
-  batch_size: 16
+  batch_size: 16           # effective batch of one optimizer step
+  grad_accum_steps: 1     # micro-batches per step (batch_size / grad_accum_steps rows per pass, gradients
+                          # summed with token weights: same step as one full batch, less GPU memory)
+  gradient_checkpointing: false  # recompute activations in the backward pass (less memory, slower)
   learning_rate: 1.0e-4
-  lr_sweep: [3.0e-5, 1.0e-4, 3.0e-4]   # the 3 runs of the sweep, picked by validation loss
+  lr_sweep: [3.0e-5, 1.0e-4, 3.0e-4]   # the planned sweep; only 3e-5 was run (Colab quota, see NOTES)
   weight_decay: 0.01
   warmup_ratio: 0.03      # share of the steps with a linear learning-rate warm-up, then linear decay
   epochs: 3
   eval_every: 1000        # steps between validation-loss evaluations (best/ is kept)
   save_every: 500         # steps between resume checkpoints (last/)
   device: auto            # auto = cuda, else mps, else cpu
-  precision: auto         # auto = bf16 on GPUs that support it, else fp32 (fp16 overflows in T5)
+  precision: auto         # auto = bf16 on GPUs with native bf16 (A100, L4), else fp32 (T4, P100; fp16 overflows in T5)
   sample_size: 500        # fixed validation rows generated and scored at the end of each run
   generation:             # decoding (passed to model.generate)
     num_beams: 1          # greedy
@@ -87,3 +113,53 @@ training:                 # src/train.py (seq2seq fine-tuning, Flan-T5)
   limit_train: null       # use only the first N training rows (smoke tests)
   limit_val: null
   max_steps: null         # stop after N steps (smoke tests)
+  time_limit_hours: null  # stop cleanly after this long, last/ saved (Kaggle: sessions end at 12 h)
+  seed: null              # training seed (data order, dropout); null = the global seed. The val sample always uses the global seed
+
+ablations:                # python -m src.train --ablation <name> (notebooks/kaggle_train.ipynb)
+                          # each run = `training` + the keys below + its own change (nested keys merged)
+  learning_rate: 3.0e-5   # the final Flan-T5's (sweep run 1); flan-t5-base as in `training`
+  epochs: 1
+  grad_accum_steps: 2     # 2 x 8 rows per step on a T4 in fp32 (effective batch still 16)
+  data:
+    subset_rows: 15000    # training subset: random games (global seed) up to 15,000 clean rows (2,380 games,
+                          # 15,001 rows); raw_data = all raw rows of the same games (18,827)
+  run_prefix: base-1ep-15k  # run folders: <run_prefix>_<name>
+  runs:                   # one factor at a time against the full model (clean, truncate, both input blocks)
+    full: {}              # the reference of the paired tests
+    no_engine:
+      inputs: {engine_features: false}
+    no_concepts:
+      inputs: {concepts: false}
+    raw_data:
+      data: {clean: false}
+    full_lr1e-4:          # the full model at the other learning rate (minimal learning-rate comparison)
+      learning_rate: 1.0e-4
+
+training_qwen:            # python -m src.train --section training_qwen
+                          # only these keys differ from `training`: same data, inputs, validation,
+                          # val sample and decoding (src/causal_lm.py)
+  kind: causal            # decoder-only model with LoRA adapters
+  model: Qwen/Qwen2.5-0.5B-Instruct
+  learning_rate: 2.0e-4   # usual for LoRA (adapters start at zero and need larger steps than full fine-tuning)
+  lr_sweep: null          # one learning rate (no sweep for Qwen in the plan)
+  epochs: 1               # reduced plan (compute limit)
+  precision: fp16         # on T4 if src.fp16_check passes, else the notebook trains in fp32
+  grad_accum_steps: 4     # 4 x 4 rows per step: batch 16 ran out of memory on a T4 (16 GB, vocabulary 152k)
+  gradient_checkpointing: true
+  lora:                   # peft.LoraConfig
+    r: 16                 # rank of the update matrices
+    lora_alpha: 32        # scale alpha / r = 2
+    lora_dropout: 0.05
+    target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]  # every linear layer of the blocks
+    bias: none
+
+demo:                     # Streamlit demo (app.py)
+  checkpoint: models/flan-t5-base_lr3e-05/best   # model loaded by default, if the folder exists
+                                                 # (else the template baseline); DEMO_CHECKPOINT
+                                                 # or --checkpoint override it
+  hub_model_id: chMoGia/chess-commentary-flan-t5-base   # Hugging Face model repo of the same checkpoint,
+                                                 # loaded when the demo.checkpoint folder is missing
+                                                 # (the Space); null = template baseline instead
+  decoding: greedy_nr3    # a name in evaluation.decodings; null = training.generation (greedy, the reported
+                          # system). greedy_nr3: no repetition loops, for readability (NOTES, run B decision)

@@ -1,4 +1,6 @@
-"""Fine-tune a seq2seq model (Flan-T5) to write the comment of a chess move.
+"""Fine-tune a model to write the comment of a chess move: a seq2seq model (Flan-T5,
+section `training`) or, with `--section training_qwen`, a decoder-only model with LoRA
+adapters (Qwen2.5-0.5B-Instruct; the model-specific parts are in src/causal_lm.py).
 
 Input: the text of src/inputs.py (position, move, engine features, concepts).
 Target: the human comment. Loss: token cross-entropy (teacher forcing).
@@ -34,6 +36,7 @@ import pandas as pd
 import torch
 from transformers import AutoModelForSeq2SeqLM, AutoTokenizer, get_linear_schedule_with_warmup
 
+from src.causal_lm import encode_causal, generate_causal, load_causal
 from src.data import load_examples, load_features
 from src.engine_features import KEY
 from src.evaluate import claims_table, score_functions
@@ -41,8 +44,58 @@ from src.inputs import build_source
 from src.utils import DEFAULT_CONFIG, REPO_ROOT, load_config
 
 # Settings that must not change when a run is resumed (the others, e.g. max_steps, may).
+NONFINITE_LIMIT = 20  # this many non-finite training losses in a row stop the run (fp16 not safe)
+NONFINITE_EXIT = 3    # exit code of such a stop (the Kaggle notebook then reruns in fp32)
+
+
+def stop_not_finite(message: str) -> None:
+    """Stop a run whose numbers overflowed, with its own exit code."""
+    print(f"NOT FINITE: {message}", flush=True)
+    raise SystemExit(NONFINITE_EXIT)
 MUST_MATCH_ON_RESUME = ["model", "data", "inputs", "max_source_tokens", "max_target_tokens", "batch_size",
-                        "learning_rate", "weight_decay", "warmup_ratio", "epochs", "limit_train"]
+                        "learning_rate", "weight_decay", "warmup_ratio", "epochs", "limit_train", "kind", "lora", "seed"]
+
+
+def is_causal(cfg: dict) -> bool:
+    """Decoder-only model with LoRA (src/causal_lm.py)? Default: seq2seq (Flan-T5)."""
+    return cfg.get("kind", "seq2seq") == "causal"
+
+
+def micro_batches(cfg: dict) -> tuple[int, int]:
+    """(micro-batch size, accumulation steps). batch_size is the effective batch of one optimizer
+    step; it is cut into grad_accum_steps micro-batches (to fit the GPU memory), whose gradients
+    are summed with token weights, so a step's gradient is the same as with one full batch."""
+    steps = int(cfg.get("grad_accum_steps") or 1)
+    if steps < 1 or cfg["batch_size"] % steps:
+        raise SystemExit(f"grad_accum_steps ({steps}) must divide batch_size ({cfg['batch_size']})")
+    return cfg["batch_size"] // steps, steps
+
+
+def eval_batch_size(cfg: dict) -> int:
+    """Batch of the validation loss: two micro-batches (no gradients). The token-weighted mean
+    does not depend on it."""
+    return 2 * micro_batches(cfg)[0]
+
+
+def n_loss_tokens(batch: dict[str, torch.Tensor], cfg: dict) -> int:
+    """Number of target tokens the model's mean loss is taken over (a causal model predicts each
+    token from the previous ones: its labels are shifted by one)."""
+    labels = batch["labels"][:, 1:] if is_causal(cfg) else batch["labels"]
+    return int((labels != -100).sum())
+
+
+def enable_gradient_checkpointing(model, cfg: dict) -> None:
+    """Recompute activations in the backward pass instead of keeping them (less GPU memory,
+    about 30% slower; the gradients are the same). Non-reentrant: works with frozen LoRA bases."""
+    if cfg.get("gradient_checkpointing"):
+        model.activation_checkpointing_enable(activation_checkpointing_kwargs={"use_reentrant": False})
+
+
+def load_model(source: str | Path, cfg: dict, trainable: bool = True):
+    """(model, tokenizer) from the hub name or a checkpoint folder."""
+    if is_causal(cfg):
+        return load_causal(source, cfg, trainable)
+    return AutoModelForSeq2SeqLM.from_pretrained(source), AutoTokenizer.from_pretrained(source)
 
 
 # ---------------------------------------------------------------------------
@@ -50,12 +103,28 @@ MUST_MATCH_ON_RESUME = ["model", "data", "inputs", "max_source_tokens", "max_tar
 # ---------------------------------------------------------------------------
 
 
+def subset_games(clean_rows: pd.DataFrame, n_rows: int, seed: int) -> set:
+    """Random training games (fixed seed) taken in turn until their clean rows reach n_rows:
+    the games of a training subset. Sampling games, not rows, lets the raw-data run use the raw
+    rows of the same games (rows would touch most games)."""
+    games = np.random.default_rng(seed).permutation(np.sort(clean_rows["game_id"].unique()))
+    counts = clean_rows.groupby("game_id").size().reindex(games).to_numpy()
+    return set(games[:int(np.searchsorted(np.cumsum(counts), n_rows)) + 1])
+
+
 def load_rows(split: str, cfg: dict, config: dict) -> pd.DataFrame:
-    """The examples of a split (with engine features), as set in the training config."""
+    """The examples of a split (with engine features), as set in the training config.
+    data.subset_rows (train only): the rows of a fixed random set of games, chosen on the clean
+    rows of the mode with the global seed, so every run with it trains on the same games."""
     data = cfg["data"]
     clean = True if split == "val" else data["clean"]  # validation is always the clean rows
     mode = data["val_mode"] if split == "val" else data["mode"]
-    rows = load_examples(split, clean=clean, mode=mode, config=config, features=load_features(config))
+    features = load_features(config)
+    rows = load_examples(split, clean=clean, mode=mode, config=config, features=features)
+    if split == "train" and data.get("subset_rows"):
+        clean_rows = rows if clean else load_examples(split, clean=True, mode=mode, config=config, features=features)
+        rows = rows[rows["game_id"].isin(subset_games(clean_rows, data["subset_rows"], config["seed"]))]
+        rows = rows.reset_index(drop=True)
     return rows.iloc[:cfg["limit_val"] if split == "val" else cfg["limit_train"]].reset_index(drop=True)
 
 
@@ -69,6 +138,8 @@ def to_texts(rows: pd.DataFrame, cfg: dict) -> tuple[list[str], list[str]]:
 def encode(tokenizer, sources: list[str], targets: list[str], cfg: dict) -> dict[str, torch.Tensor]:
     """Tokenize one batch, padded to its longest text. Padding in the labels is set to
     -100 so the loss ignores it."""
+    if is_causal(cfg):
+        return encode_causal(tokenizer, sources, targets, cfg)
     batch = tokenizer(sources, max_length=cfg["max_source_tokens"], truncation=True, padding=True,
                       return_tensors="pt")
     target_ids = tokenizer(text_target=targets, max_length=cfg["max_target_tokens"], truncation=True,
@@ -99,11 +170,16 @@ def pick_device(name: str = "auto") -> torch.device:
 
 
 def autocast_dtype(precision: str, device: torch.device) -> torch.dtype | None:
-    """bf16 mixed precision on a CUDA GPU ("bf16", or "auto" if the GPU supports it), else
-    None = full fp32. fp16 is never used: T5 activations overflow in fp16."""
+    """bf16 mixed precision on a CUDA GPU ("bf16", or "auto" if the GPU has native bf16), fp16
+    when asked ("fp16": decoder-only models only, with loss scaling in the training loop), else
+    None = full fp32. T5 activations overflow in fp16, so seq2seq models never use it."""
+    if precision == "fp16":
+        return torch.float16 if device.type in ("cuda", "cpu") else None  # cpu: tests only
     if device.type != "cuda" or precision == "fp32":
         return None
-    if precision == "auto" and not torch.cuda.is_bf16_supported():  # e.g. Colab's T4
+    # including_emulation=False: torch's default also says yes on GPUs that only emulate bf16
+    # (T4, P100: slow); "auto" uses bf16 only where it is native (compute capability 8+: A100, L4)
+    if precision == "auto" and not torch.cuda.is_bf16_supported(including_emulation=False):
         return None
     return torch.bfloat16
 
@@ -115,16 +191,30 @@ def batch_loss(model, batch: dict[str, torch.Tensor], device: torch.device, dtyp
         return model(**batch).loss
 
 
+def accumulate_gradients(model, parts: list[dict[str, torch.Tensor]], cfg: dict, device: torch.device,
+                         dtype: torch.dtype | None, scaler: torch.amp.GradScaler) -> torch.Tensor:
+    """Backward pass over the micro-batches of one step. Each micro-batch's mean loss is weighted
+    by its share of the step's target tokens, so the summed gradients equal those of the mean
+    loss of the whole batch. Returns that mean loss (detached)."""
+    counts = [n_loss_tokens(b, cfg) for b in parts]
+    loss = torch.zeros((), device=device)
+    for part, n in zip(parts, counts):
+        part_loss = batch_loss(model, part, device, dtype) * (n / sum(counts))
+        scaler.scale(part_loss).backward()  # without fp16 the scaler is off: plain backward
+        loss += part_loss.detach()
+    return loss
+
+
 @torch.no_grad()
 def validation_loss(model, tokenizer, sources: list[str], targets: list[str], cfg: dict,
                     device: torch.device, dtype: torch.dtype | None) -> float:
     """Token-weighted mean loss over the whole validation set."""
     model.eval()
     total, n_tokens = 0.0, 0
-    size = 2 * cfg["batch_size"]  # no gradients: larger batches fit
+    size = eval_batch_size(cfg)
     for start in range(0, len(sources), size):
         batch = encode(tokenizer, sources[start:start + size], targets[start:start + size], cfg)
-        n = int((batch["labels"] != -100).sum())
+        n = n_loss_tokens(batch, cfg)
         total += batch_loss(model, batch, device, dtype).item() * n
         n_tokens += n
     model.train()
@@ -135,6 +225,8 @@ def validation_loss(model, tokenizer, sources: list[str], targets: list[str], cf
 def generate_comments(model, tokenizer, sources: list[str], cfg: dict, device: torch.device,
                       dtype: torch.dtype | None) -> list[str]:
     """Generate one comment per input text, with the decoding settings of the config."""
+    if is_causal(cfg):
+        return generate_causal(model, tokenizer, sources, cfg, device, dtype)
     model.eval()
     comments, size = [], 2 * cfg["batch_size"]
     for start in range(0, len(sources), size):
@@ -208,7 +300,8 @@ def train(config: dict, model=None, tokenizer=None) -> Path:
     """Train (or resume) the run described by config["training"]; returns the run folder.
     `model`/`tokenizer` can be passed in (tests); otherwise they are loaded from the hub
     or from the resume checkpoint."""
-    cfg, seed = config["training"], config["seed"]
+    cfg = config["training"]
+    seed = config["seed"] if cfg.get("seed") is None else cfg["seed"]  # training randomness only; the val sample keeps config["seed"]
     run = Path(cfg["output_dir"])
     run = (run if run.is_absolute() else REPO_ROOT / run) / run_name(cfg)
     run.mkdir(parents=True, exist_ok=True)
@@ -217,7 +310,11 @@ def train(config: dict, model=None, tokenizer=None) -> Path:
         return run
     (run / "config.json").write_text(json.dumps(cfg, indent=1))  # the settings of the run (sweep table)
     device = pick_device(cfg["device"])
+    if cfg["precision"] == "fp16" and not is_causal(cfg):
+        raise SystemExit("fp16 is for the decoder-only model only: T5 activations overflow in fp16")
     dtype = autocast_dtype(cfg["precision"], device)
+    # fp16 needs loss scaling (small gradients underflow in fp16); off = plain fp32/bf16 steps
+    scaler = torch.amp.GradScaler(device.type, enabled=dtype == torch.float16)
     torch.manual_seed(seed)
 
     train_src, train_tgt = to_texts(load_rows("train", cfg, config), cfg)
@@ -229,26 +326,29 @@ def train(config: dict, model=None, tokenizer=None) -> Path:
 
     resume = resume_folder(run)
     if model is None:
-        source = resume or cfg["model"]
-        model = AutoModelForSeq2SeqLM.from_pretrained(source)
-        tokenizer = AutoTokenizer.from_pretrained(source)
+        model, tokenizer = load_model(resume or cfg["model"], cfg)
     model.to(device).train()
-    optimizer = torch.optim.AdamW(model.parameters(), lr=cfg["learning_rate"], weight_decay=cfg["weight_decay"])
+    enable_gradient_checkpointing(model, cfg)
+    micro, accum = micro_batches(cfg)
+    trainable = [p for p in model.parameters() if p.requires_grad]  # all of them, or the LoRA adapters only
+    optimizer = torch.optim.AdamW(trainable, lr=cfg["learning_rate"], weight_decay=cfg["weight_decay"])
     scheduler = get_linear_schedule_with_warmup(optimizer, math.ceil(cfg["warmup_ratio"] * total_steps), total_steps)
     state = {"step": 0, "best_val_loss": float("inf"), "config": cfg}
     if resume:
         saved = torch.load(resume / "state.pt", weights_only=False)
-        changed = [k for k in MUST_MATCH_ON_RESUME if saved["config"][k] != cfg[k]]
+        changed = [k for k in MUST_MATCH_ON_RESUME if saved["config"].get(k) != cfg.get(k)]
         if changed:
             raise SystemExit(f"{run} was started with other settings ({changed}): use another run_name")
         optimizer.load_state_dict(saved["optimizer"])
+        if saved.get("scaler"):
+            scaler.load_state_dict(saved["scaler"])
         scheduler.load_state_dict(saved["scheduler"])
         torch.random.set_rng_state(saved["rng"])
         if torch.cuda.is_available() and saved.get("cuda_rng") is not None:
             torch.cuda.set_rng_state_all(saved["cuda_rng"])
         state.update(step=saved["step"], best_val_loss=saved["best_val_loss"])
     print(f"run {run} | device {device} {dtype or 'fp32'} | train {len(train_src):,} val {len(val_src):,} | "
-          f"{steps_per_epoch:,} steps/epoch, {total_steps:,} in all | "
+          f"{steps_per_epoch:,} steps/epoch, {total_steps:,} in all | batch {cfg['batch_size']} = {accum} x {micro} | "
           + (f"resumed at step {state['step']:,}" if resume else "new run"))
 
     def log(entry: dict) -> None:
@@ -260,30 +360,48 @@ def train(config: dict, model=None, tokenizer=None) -> Path:
         save_checkpoint(run / "last", model, tokenizer, {
             "step": state["step"], "best_val_loss": state["best_val_loss"], "config": cfg,
             "optimizer": optimizer.state_dict(), "scheduler": scheduler.state_dict(),
+            "scaler": scaler.state_dict() if scaler.is_enabled() else None,
             "rng": torch.random.get_rng_state(),
             "cuda_rng": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None})
 
-    losses, started = [], time.time()
+    losses, started, bad_losses, bad_in_a_row = [], time.time(), 0, 0
+    logged_at = state["step"]
+    limit = cfg.get("time_limit_hours")
+    deadline = time.time() + 3600 * limit if limit else None  # e.g. Kaggle's 12-hour sessions
     while state["step"] < stop_at:
         epoch, i = divmod(state["step"], steps_per_epoch)
         rows = epoch_order(len(train_src), epoch, seed)[i * cfg["batch_size"]:(i + 1) * cfg["batch_size"]]
-        batch = encode(tokenizer, [train_src[r] for r in rows], [train_tgt[r] for r in rows], cfg)
-        loss = batch_loss(model, batch, device, dtype)
-        loss.backward()
+        parts = [encode(tokenizer, [train_src[r] for r in rows[j:j + micro]], [train_tgt[r] for r in rows[j:j + micro]], cfg)
+                 for j in range(0, len(rows), micro)]
+        loss = accumulate_gradients(model, parts, cfg, device, dtype, scaler)
+        scaler.unscale_(optimizer)     # clip the true gradients
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-        optimizer.step()
+        scaler.step(optimizer)         # fp16: skipped when a gradient is inf/NaN (the scale is then lowered)
+        scaler.update()
         scheduler.step()
         optimizer.zero_grad()
         state["step"] += 1
-        losses.append(loss.item())
+        if math.isfinite(loss.item()):
+            losses.append(loss.item())
+            bad_in_a_row = 0
+        else:  # an overflow in the forward pass, not just in the gradients
+            bad_losses, bad_in_a_row = bad_losses + 1, bad_in_a_row + 1
+            if bad_in_a_row >= NONFINITE_LIMIT:
+                stop_not_finite(f"{bad_in_a_row} non-finite training losses in a row at step {state['step']:,} "
+                                f"({cfg['precision']}); rerun in fp32")
 
         step, last = state["step"], state["step"] == stop_at
-        if step % 50 == 0 or last:
-            log({"step": step, "epoch": epoch, "train_loss": float(np.mean(losses)),
-                 "lr": scheduler.get_last_lr()[0], "sec_per_step": (time.time() - started) / len(losses)})
-            losses, started = [], time.time()
+        if step % 50 == 0 or step == 10 or last:  # step 10: an early sec_per_step
+            entry = {"step": step, "epoch": epoch, "train_loss": float(np.mean(losses)) if losses else float("nan"),
+                     "lr": scheduler.get_last_lr()[0], "sec_per_step": (time.time() - started) / (step - logged_at)}
+            if scaler.is_enabled():  # fp16 health: loss scale and non-finite losses so far
+                entry.update(loss_scale=scaler.get_scale(), nonfinite_losses=bad_losses)
+            log(entry)
+            losses, started, logged_at = [], time.time(), step
         if step % cfg["eval_every"] == 0 or last:
             val = validation_loss(model, tokenizer, val_src, val_tgt, cfg, device, dtype)
+            if not math.isfinite(val):
+                stop_not_finite(f"validation loss {val} at step {step:,} ({cfg['precision']}); rerun in fp32")
             improved = val < state["best_val_loss"]
             if improved:
                 state["best_val_loss"] = val
@@ -291,9 +409,15 @@ def train(config: dict, model=None, tokenizer=None) -> Path:
             log({"step": step, "val_loss": val, "best_val_loss": state["best_val_loss"], "saved_best": improved})
         if step % cfg["save_every"] == 0 or last:
             checkpoint()
+        if deadline is not None and time.time() > deadline and not last:
+            if step % cfg["save_every"] != 0:
+                checkpoint()
+            print(f"time limit ({limit} h) reached at step {step:,} of {total_steps:,}: last/ saved, "
+                  "run again to resume", flush=True)
+            return run
     print(f"done: step {state['step']:,} of {total_steps:,}, best val loss {state['best_val_loss']:.4f}")
     if state["step"] == total_steps:  # finished: score best/ on the val sample, then free the Drive space
-        best = AutoModelForSeq2SeqLM.from_pretrained(run / "best").to(device)
+        best = load_model(run / "best", cfg, trainable=False)[0].to(device)
         report, sample = val_sample_report(best, tokenizer, val_rows, cfg, config, device, dtype)
         sample.to_csv(run / "val_sample.csv", index=False)
         (run / "val_metrics.json").write_text(json.dumps(report, indent=1, default=float))
@@ -304,24 +428,57 @@ def train(config: dict, model=None, tokenizer=None) -> Path:
     return run
 
 
+def merge(base: dict, over: dict) -> dict:
+    """`base` with the keys of `over`; nested dicts are merged key by key."""
+    out = dict(base)
+    for key, value in over.items():
+        out[key] = merge(base[key], value) if isinstance(value, dict) and isinstance(base.get(key), dict) else value
+    return out
+
+
+def ablation_config(training: dict, ablations: dict, name: str) -> dict:
+    """The training settings of one ablation run (config section `ablations`): `training`, then
+    the shared ablation settings (learning rate, epochs), then the run's own one-factor change."""
+    if name not in ablations["runs"]:
+        raise SystemExit(f"unknown ablation {name!r}; known: {', '.join(ablations['runs'])}")
+    if ablations["learning_rate"] is None:
+        raise SystemExit("set ablations.learning_rate in the config (the Flan-T5 sweep winner) first")
+    shared = {k: v for k, v in ablations.items() if k not in ("runs", "run_prefix")}
+    cfg = merge(merge(training, shared), ablations["runs"][name] or {})
+    return {**cfg, "run_name": f"{ablations['run_prefix']}_{name}"}
+
+
 def main() -> None:
     """Command line: the config file plus a few overrides."""
-    parser = argparse.ArgumentParser(description="Fine-tune Flan-T5 on the chess comments.")
+    parser = argparse.ArgumentParser(description="Fine-tune a model on the chess comments.")
     parser.add_argument("--config", default=DEFAULT_CONFIG, type=Path)
+    parser.add_argument("--section", default="training",
+                        help="config section, e.g. training_qwen (its keys override those of `training`)")
+    parser.add_argument("--ablation", help="one run of the config section `ablations`, e.g. no_engine")
     parser.add_argument("--lr", type=float, help="learning rate (overrides training.learning_rate)")
     parser.add_argument("--model", help="hub name, e.g. google/flan-t5-small for the ablations")
     parser.add_argument("--run-name")
     parser.add_argument("--output-dir", help="folder of the runs, e.g. on Google Drive")
     parser.add_argument("--device", help="auto, cuda, mps or cpu")
     parser.add_argument("--batch-size", type=int, help="e.g. smaller for a local test")
+    parser.add_argument("--grad-accum-steps", type=int,
+                        help="micro-batches per step (batch-size / this per pass; same effective batch)")
     parser.add_argument("--limit-train", type=int)
     parser.add_argument("--limit-val", type=int)
     parser.add_argument("--max-steps", type=int)
+    parser.add_argument("--precision", choices=["auto", "bf16", "fp16", "fp32"], help="fp16: Qwen only")
+    parser.add_argument("--time-limit-hours", type=float,
+                        help="stop cleanly after this long (last/ saved; rerun to resume), e.g. for Kaggle sessions")
     args = parser.parse_args()
     config = load_config(args.config)
+    if args.ablation:  # learning rate, epochs and the run's one change come from the `ablations` section
+        config["training"] = ablation_config(config["training"], config["ablations"], args.ablation)
+    elif args.section != "training":  # same data, inputs, validation and decoding; only the listed keys differ
+        config["training"] = {**config["training"], **config[args.section]}
     overrides = {"learning_rate": args.lr, "model": args.model, "run_name": args.run_name,
-                 "output_dir": args.output_dir, "batch_size": args.batch_size, "device": args.device, "limit_train": args.limit_train,
-                 "limit_val": args.limit_val, "max_steps": args.max_steps}
+                 "output_dir": args.output_dir, "batch_size": args.batch_size, "grad_accum_steps": args.grad_accum_steps, "device": args.device, "limit_train": args.limit_train,
+                 "limit_val": args.limit_val, "max_steps": args.max_steps, "precision": args.precision,
+                 "time_limit_hours": args.time_limit_hours}
     config["training"].update({k: v for k, v in overrides.items() if v is not None})
     train(config)
 

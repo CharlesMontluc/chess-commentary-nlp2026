@@ -12,6 +12,7 @@ per-row statistics, so the interval is for the corpus score itself, not for an
 average of sentence scores.
 """
 
+import re
 from collections.abc import Callable, Sequence
 
 import numpy as np
@@ -70,15 +71,20 @@ def rouge_l(hyps: Sequence[str], refs: Sequence[str]) -> np.ndarray:
     return np.array([scorer.score(r, h)["rougeL"].fmeasure for h, r in zip(hyps, refs)])
 
 
-def distinct_fn(hyps: Sequence[str], n: int, sample_size: int = 500, n_draws: int = 10) -> ScoreFn:
+def distinct_fn(hyps: Sequence[str], n: int, sample_size: int = 500, n_draws: int = 10,
+                max_share: float = 0.6) -> ScoreFn:
     """Distinct-n: unique n-grams / all n-grams in a set of outputs (diversity, 0-1).
     A system that always says "Good move." scores close to 0.
 
     The ratio shrinks as the set grows, and a bootstrap resample repeats rows, which
     lowers it further: a plain bootstrap of distinct-n is biased (the interval did not
     even contain the point estimate). So it is measured on `sample_size` *different*
-    rows drawn without replacement, averaged over `n_draws` draws. Every subset and
-    system is then compared at the same size.
+    rows drawn without replacement, averaged over `n_draws` draws.
+
+    On a small subset of n rows, a resample only contains about 63% of them, so the
+    sample is min(sample_size, max_share * n) rows, for the point estimate and for every
+    resample alike (max_share = 0.6 stays below the 63%). The size therefore depends on
+    the subset: compare distinct-n between systems within the same subset only.
     """
     ids: dict[tuple[str, ...], int] = {}
     per_row = []
@@ -94,21 +100,60 @@ def distinct_fn(hyps: Sequence[str], n: int, sample_size: int = 500, n_draws: in
     def score(idx: np.ndarray) -> float:
         rows = np.unique(idx)
         rng = np.random.default_rng(int(idx.sum()) % 2**32)  # deterministic for a given resample
-        size = min(sample_size, len(rows))
+        size = min(sample_size, int(max_share * len(idx)), len(rows))  # len(idx) = subset size
         return float(np.mean([ratio(rng.choice(rows, size, replace=False)) for _ in range(n_draws)]))
 
     return score
 
 
+WORD = re.compile(r"\w+")
+
+
+def word_ngrams(text: str, n: int) -> list[tuple[str, ...]]:
+    """Lowercased word n-grams (words = runs of letters/digits, punctuation dropped)."""
+    words = WORD.findall(text.lower())
+    return [tuple(words[i:i + n]) for i in range(len(words) - n + 1)]
+
+
+def copy_flags(hyps: Sequence[str], sources: Sequence[str], n: int = 4, threshold: float = 0.5) -> np.ndarray:
+    """1 for a comment copied from its input: at least `threshold` of its word n-grams also
+    occur in the input text of the same row. Comments with fewer than n words: 0.
+
+    4-grams: shorter n-grams also match ordinary prose ("the white queen"), 4 words in a
+    row in the same order almost only match copied text. The mean over rows is the copy rate.
+    """
+    flags = []
+    for hyp, source in zip(hyps, sources):
+        grams, seen = word_ngrams(hyp, n), set(word_ngrams(source, n))
+        flags.append(bool(grams) and sum(g in seen for g in grams) / len(grams) >= threshold)
+    return np.array(flags, dtype=float)
+
+
+def empty_pairs(hyps: Sequence[str], refs: Sequence[str]) -> np.ndarray:
+    """Rows where the hypothesis or the reference is empty (only whitespace)."""
+    return np.array([not h.strip() or not r.strip() for h, r in zip(hyps, refs)], dtype=bool)
+
+
 def bertscore_f1(hyps: Sequence[str], refs: Sequence[str], model_type: str, batch_size: int = 64) -> np.ndarray:
-    """Sentence-level BERTScore F1 (rescaled with the baseline, so ~0 = unrelated text)."""
+    """Sentence-level BERTScore F1 (rescaled with the baseline, so ~0 = unrelated text).
+
+    An empty text (e.g. a sampled comment that ends at once) scores 0, i.e. like unrelated text
+    (decision; bert_score's own rule, raw 0, would give (0 - b) / (1 - b) = -4.9 after rescaling,
+    and its code path for empty texts fails with transformers 5). The number of empty comments
+    is reported (empty_rate). The other rows are scored as before."""
     import torch
-    from bert_score import score
+    from bert_score import BERTScorer
 
     device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
-    _, _, f1 = score(list(hyps), list(refs), model_type=model_type, lang="en", rescale_with_baseline=True,
-                     batch_size=batch_size, device=device, verbose=False)
-    return f1.numpy()
+    scorer = BERTScorer(model_type=model_type, lang="en", rescale_with_baseline=True, batch_size=batch_size,
+                        device=device)
+    hyps, refs = list(hyps), list(refs)
+    empty = empty_pairs(hyps, refs)
+    f1 = np.zeros(len(hyps))
+    keep = np.flatnonzero(~empty)
+    if len(keep):
+        f1[keep] = scorer.score([hyps[i] for i in keep], [refs[i] for i in keep])[2].numpy()
+    return f1
 
 
 # ---------------------------------------------------------------------------

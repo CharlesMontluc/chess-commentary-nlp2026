@@ -235,5 +235,11 @@ models/*
 .DS_Store
 
 # Model outputs contain dataset text: never committed (metrics in results/*.md|json are)
-results/predictions/
+results/predictions*/
+# also in copies of Kaggle outputs (results/kaggle_v5/...)
+results/**/predictions*/
 data/annotations/factuality_sample*.csv
+data/annotations/error_sample*.csv
+data/annotations/*.tmp
+# logs of Kaggle runs (small, no dataset text)
+!results/**/logs/*.log

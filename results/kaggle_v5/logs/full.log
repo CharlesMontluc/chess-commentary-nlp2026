@@ -1,0 +1,35 @@
+/usr/local/lib/python3.13/dist-packages/pandas/core/arrays/masked.py:63: UserWarning: Pandas requires version '1.5.0' or newer of 'bottleneck' (version '1.4.2' currently installed).
+  from pandas.core import (
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Loading weights:   0%|          | 0/282 [00:00<?, ?it/s]Loading weights:  87%|████████▋ | 245/282 [00:00<00:00, 2430.23it/s]Loading weights: 100%|██████████| 282/282 [00:00<00:00, 2544.48it/s]
+[transformers] The tied weights mapping and config for this model specifies to tie shared.weight to lm_head.weight, but both are present in the checkpoints with different values, so we will NOT tie them. You should update the config with `tie_word_embeddings=False` to silence this warning.
+Fetching 8 files:   0%|          | 0/8 [00:00<?, ?it/s]Fetching 8 files: 100%|██████████| 8/8 [00:00<00:00, 1116.55it/s]
+run /kaggle/working/runs/base-1ep-15k_full | device cuda fp32 | train 15,001 val 6,376 | 937 steps/epoch, 937 in all | batch 16 = 2 x 8 | new run
+step 10 epoch 0 train_loss 4.452 lr 1.034e-05 sec_per_step 0.8841
+step 50 epoch 0 train_loss 4.178 lr 2.931e-05 sec_per_step 0.8546
+step 100 epoch 0 train_loss 3.899 lr 2.765e-05 sec_per_step 0.9327
+step 150 epoch 0 train_loss 3.745 lr 2.6e-05 sec_per_step 1.018
+step 200 epoch 0 train_loss 3.697 lr 2.435e-05 sec_per_step 0.9785
+step 250 epoch 0 train_loss 3.654 lr 2.27e-05 sec_per_step 1.006
+step 300 epoch 0 train_loss 3.627 lr 2.105e-05 sec_per_step 0.9738
+step 350 epoch 0 train_loss 3.57 lr 1.939e-05 sec_per_step 1.003
+step 400 epoch 0 train_loss 3.587 lr 1.774e-05 sec_per_step 0.9608
+step 450 epoch 0 train_loss 3.573 lr 1.609e-05 sec_per_step 0.9647
+step 500 epoch 0 train_loss 3.563 lr 1.444e-05 sec_per_step 0.9695
+Writing model shards:   0%|          | 0/1 [00:00<?, ?it/s]Writing model shards: 100%|██████████| 1/1 [00:01<00:00,  1.26s/it]Writing model shards: 100%|██████████| 1/1 [00:01<00:00,  1.26s/it]
+step 550 epoch 0 train_loss 3.534 lr 1.279e-05 sec_per_step 1.055
+step 600 epoch 0 train_loss 3.523 lr 1.113e-05 sec_per_step 0.9869
+step 650 epoch 0 train_loss 3.512 lr 9.482e-06 sec_per_step 0.9642
+step 700 epoch 0 train_loss 3.565 lr 7.83e-06 sec_per_step 0.9893
+step 750 epoch 0 train_loss 3.498 lr 6.178e-06 sec_per_step 0.9854
+step 800 epoch 0 train_loss 3.5 lr 4.526e-06 sec_per_step 0.9887
+step 850 epoch 0 train_loss 3.478 lr 2.874e-06 sec_per_step 0.9924
+step 900 epoch 0 train_loss 3.49 lr 1.222e-06 sec_per_step 0.9922
+step 937 epoch 0 train_loss 3.494 lr 0 sec_per_step 0.9814
+Writing model shards:   0%|          | 0/1 [00:00<?, ?it/s]Writing model shards: 100%|██████████| 1/1 [00:01<00:00,  1.20s/it]Writing model shards: 100%|██████████| 1/1 [00:01<00:00,  1.20s/it]
+step 937 val_loss 3.299 best_val_loss 3.299 saved_best True
+Writing model shards:   0%|          | 0/1 [00:00<?, ?it/s]Writing model shards: 100%|██████████| 1/1 [00:01<00:00,  1.13s/it]Writing model shards: 100%|██████████| 1/1 [00:01<00:00,  1.13s/it]
+done: step 937 of 937, best val loss 3.2991
+Loading weights:   0%|          | 0/282 [00:00<?, ?it/s]Loading weights:  84%|████████▎ | 236/282 [00:00<00:00, 2356.26it/s]Loading weights: 100%|██████████| 282/282 [00:00<00:00, 2460.13it/s]
+[transformers] The tied weights mapping and config for this model specifies to tie shared.weight to lm_head.weight, but both are present in the checkpoints with different values, so we will NOT tie them. You should update the config with `tie_word_embeddings=False` to silence this warning.
+val sample: {'claim_precision': 0.9724, 'false_claim_rate': 0.008, 'claim_coverage': 0.24, 'verified_true': 0.122, 'length': 13.374, 'empty_rate': 0.0, 'distinct_1': 0.0516, 'distinct_2': 0.1065, 'verified_move_quality': 0.14, 'verified_notation': 0.14, 'verified_check': 0.0, 'verified_mate': 0.038, 'verified_material': 0.084, 'verified_fork': 0.01, 'verified_pin': 0.05, 'bleu': 0.882, 'chrf': 10.9106, 'rouge_l': 0.115}

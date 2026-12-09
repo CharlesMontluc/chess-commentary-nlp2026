@@ -1,0 +1,8 @@
+# only what the image needs (no data, models, results, notebooks, virtualenv or git history)
+*
+!requirements.txt
+!configs/
+!src/
+!app.py
+!.streamlit/
+**/__pycache__

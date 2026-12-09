@@ -1,0 +1,68 @@
+/usr/local/lib/python3.13/dist-packages/pandas/core/arrays/masked.py:63: UserWarning: Pandas requires version '1.5.0' or newer of 'bottleneck' (version '1.4.2' currently installed).
+  from pandas.core import (
+test rows: 3,000 (seen 179, move<=10 804)
+Loading weights:   0%|          | 0/282 [00:00<?, ?it/s]Loading weights:   1%|          | 2/282 [00:00<00:57,  4.83it/s]Loading weights:   5%|▌         | 15/282 [00:00<00:11, 22.27it/s]Loading weights:   8%|▊         | 22/282 [00:00<00:08, 29.74it/s]Loading weights:   9%|▉         | 26/282 [00:01<00:14, 18.04it/s]Loading weights:  10%|█         | 29/282 [00:01<00:17, 14.27it/s]Loading weights:  12%|█▏        | 34/282 [00:01<00:15, 16.41it/s]Loading weights:  13%|█▎        | 37/282 [00:02<00:16, 15.26it/s]Loading weights:  14%|█▍        | 39/282 [00:02<00:19, 12.41it/s]Loading weights:  16%|█▋        | 46/282 [00:03<00:17, 13.12it/s]Loading weights:  17%|█▋        | 49/282 [00:03<00:16, 14.48it/s]Loading weights:  18%|█▊        | 51/282 [00:03<00:17, 13.48it/s]Loading weights:  19%|█▉        | 53/282 [00:03<00:17, 13.24it/s]Loading weights:  20%|█▉        | 55/282 [00:03<00:18, 12.33it/s]Loading weights:  20%|██        | 57/282 [00:03<00:17, 12.62it/s]Loading weights:  21%|██        | 59/282 [00:03<00:16, 13.16it/s]Loading weights:  22%|██▏       | 61/282 [00:04<00:17, 12.84it/s]Loading weights:  23%|██▎       | 66/282 [00:04<00:17, 12.38it/s]Loading weights:  24%|██▍       | 68/282 [00:04<00:23,  9.08it/s]Loading weights:  25%|██▌       | 71/282 [00:05<00:18, 11.56it/s]Loading weights:  26%|██▌       | 73/282 [00:05<00:18, 11.45it/s]Loading weights:  28%|██▊       | 80/282 [00:05<00:12, 16.26it/s]Loading weights:  29%|██▉       | 82/282 [00:05<00:17, 11.20it/s]Loading weights:  30%|██▉       | 84/282 [00:06<00:20,  9.82it/s]Loading weights:  30%|███       | 86/282 [00:06<00:23,  8.21it/s]Loading weights:  32%|███▏      | 89/282 [00:06<00:20,  9.40it/s]Loading weights:  33%|███▎      | 94/282 [00:07<00:18,  9.97it/s]Loading weights:  35%|███▍      | 98/282 [00:07<00:14, 12.76it/s]Loading weights:  37%|███▋      | 103/282 [00:07<00:11, 16.17it/s]Loading weights:  38%|███▊      | 106/282 [00:08<00:13, 12.69it/s]Loading weights:  38%|███▊      | 108/282 [00:08<00:14, 12.15it/s]Loading weights:  39%|███▉      | 110/282 [00:08<00:13, 13.03it/s]Loading weights:  40%|███▉      | 112/282 [00:08<00:16, 10.29it/s]Loading weights:  40%|████      | 114/282 [00:09<00:27,  6.10it/s]Loading weights:  45%|████▍     | 126/282 [00:09<00:09, 17.14it/s]Loading weights:  46%|████▋     | 131/282 [00:10<00:12, 11.78it/s]Loading weights:  48%|████▊     | 135/282 [00:10<00:11, 12.97it/s]Loading weights:  50%|█████     | 141/282 [00:10<00:08, 16.96it/s]Loading weights:  52%|█████▏    | 147/282 [00:10<00:06, 20.67it/s]Loading weights:  54%|█████▎    | 151/282 [00:11<00:06, 20.63it/s]Loading weights:  55%|█████▍    | 154/282 [00:11<00:05, 21.56it/s]Loading weights:  56%|█████▌    | 157/282 [00:11<00:08, 14.65it/s]Loading weights:  57%|█████▋    | 160/282 [00:11<00:08, 13.99it/s]Loading weights:  58%|█████▊    | 163/282 [00:12<00:12,  9.22it/s]Loading weights:  59%|█████▊    | 165/282 [00:12<00:11, 10.04it/s]Loading weights:  60%|█████▉    | 168/282 [00:12<00:09, 11.96it/s]Loading weights:  61%|██████    | 172/282 [00:12<00:07, 14.41it/s]Loading weights:  62%|██████▏   | 174/282 [00:13<00:09, 11.00it/s]Loading weights:  62%|██████▏   | 176/282 [00:13<00:11,  9.15it/s]Loading weights:  63%|██████▎   | 179/282 [00:13<00:11,  8.75it/s]Loading weights:  64%|██████▍   | 181/282 [00:14<00:11,  8.74it/s]Loading weights:  67%|██████▋   | 188/282 [00:14<00:05, 15.68it/s]Loading weights:  68%|██████▊   | 191/282 [00:14<00:05, 17.21it/s]Loading weights:  69%|██████▉   | 194/282 [00:14<00:07, 12.13it/s]Loading weights:  70%|██████▉   | 196/282 [00:15<00:08, 10.13it/s]Loading weights:  71%|███████   | 200/282 [00:15<00:06, 11.93it/s]Loading weights:  72%|███████▏  | 202/282 [00:15<00:06, 11.60it/s]Loading weights:  72%|███████▏  | 204/282 [00:16<00:13,  5.73it/s]Loading weights:  73%|███████▎  | 206/282 [00:17<00:15,  4.77it/s]Loading weights:  74%|███████▍  | 208/282 [00:17<00:12,  5.76it/s]Loading weights:  74%|███████▍  | 210/282 [00:17<00:10,  6.92it/s]Loading weights:  75%|███████▌  | 212/282 [00:17<00:09,  7.56it/s]Loading weights:  76%|███████▌  | 215/282 [00:17<00:07,  9.53it/s]Loading weights:  77%|███████▋  | 217/282 [00:18<00:10,  6.33it/s]Loading weights:  78%|███████▊  | 221/282 [00:18<00:06,  9.21it/s]Loading weights:  79%|███████▉  | 223/282 [00:18<00:06,  8.84it/s]Loading weights:  80%|███████▉  | 225/282 [00:19<00:06,  9.44it/s]Loading weights:  82%|████████▏ | 231/282 [00:19<00:03, 15.21it/s]Loading weights:  84%|████████▎ | 236/282 [00:19<00:02, 17.16it/s]Loading weights:  84%|████████▍ | 238/282 [00:19<00:02, 15.22it/s]Loading weights:  85%|████████▌ | 240/282 [00:19<00:03, 12.35it/s]Loading weights: 100%|██████████| 282/282 [00:20<00:00, 14.05it/s]
+[transformers] The tied weights mapping and config for this model specifies to tie shared.weight to lm_head.weight, but both are present in the checkpoints with different values, so we will NOT tie them. You should update the config with `tie_word_embeddings=False` to silence this warning.
+flan-t5-base_lr3e-05[greedy]: generating 3,000 comments on cuda fp32 ...
+Loading weights:   0%|          | 0/282 [00:00<?, ?it/s]Loading weights:  78%|███████▊  | 221/282 [00:00<00:00, 2206.94it/s]Loading weights: 100%|██████████| 282/282 [00:00<00:00, 2322.46it/s]
+[transformers] The tied weights mapping and config for this model specifies to tie shared.weight to lm_head.weight, but both are present in the checkpoints with different values, so we will NOT tie them. You should update the config with `tie_word_embeddings=False` to silence this warning.
+flan-t5-base_lr3e-05[beam4]: generating 3,000 comments on cuda fp32 ...
+Loading weights:   0%|          | 0/282 [00:00<?, ?it/s]Loading weights:  85%|████████▌ | 240/282 [00:00<00:00, 2393.47it/s]Loading weights: 100%|██████████| 282/282 [00:00<00:00, 2640.25it/s]
+[transformers] The tied weights mapping and config for this model specifies to tie shared.weight to lm_head.weight, but both are present in the checkpoints with different values, so we will NOT tie them. You should update the config with `tie_word_embeddings=False` to silence this warning.
+flan-t5-base_lr3e-05[top_p0.9]: generating 3,000 comments on cuda fp32 ...
+scoring human ...
+scoring template ...
+scoring retrieval ...
+scoring flan-t5-base_lr3e-05[greedy] ...
+Loading weights:   0%|          | 0/389 [00:00<?, ?it/s]Loading weights:  64%|██████▍   | 249/389 [00:00<00:00, 2488.50it/s]Loading weights: 100%|██████████| 389/389 [00:00<00:00, 2660.34it/s]
+[transformers] [1mRobertaModel LOAD REPORT[0m from: roberta-large
+Key                       | Status     | 
+--------------------------+------------+-
+lm_head.layer_norm.weight | UNEXPECTED | 
+lm_head.bias              | UNEXPECTED | 
+lm_head.layer_norm.bias   | UNEXPECTED | 
+lm_head.dense.weight      | UNEXPECTED | 
+lm_head.dense.bias        | UNEXPECTED | 
+pooler.dense.weight       | MISSING    | 
+pooler.dense.bias         | MISSING    | 
+
+Notes:
+- UNEXPECTED:	can be ignored when loading from different task/architecture; not ok if you expect identical arch.
+- MISSING:	those params were newly initialized because missing from the checkpoint. Consider training on your downstream task.
+/usr/local/lib/python3.13/dist-packages/bert_score/scorer.py:139: UserWarning: The given NumPy array is not writable, and PyTorch does not support non-writable tensors. This means writing to this tensor will result in undefined behavior. You may want to copy the array to protect its data or make it writable before converting it to a tensor. This type of warning will be suppressed for the rest of this program. (Triggered internally at /pytorch/torch/csrc/utils/tensor_numpy.cpp:213.)
+  self._baseline_vals = torch.from_numpy(
+scoring flan-t5-base_lr3e-05[beam4] ...
+Loading weights:   0%|          | 0/389 [00:00<?, ?it/s]Loading weights:  65%|██████▍   | 251/389 [00:00<00:00, 2508.83it/s]Loading weights: 100%|██████████| 389/389 [00:00<00:00, 2535.66it/s]
+[transformers] [1mRobertaModel LOAD REPORT[0m from: roberta-large
+Key                       | Status     | 
+--------------------------+------------+-
+lm_head.layer_norm.weight | UNEXPECTED | 
+lm_head.bias              | UNEXPECTED | 
+lm_head.layer_norm.bias   | UNEXPECTED | 
+lm_head.dense.weight      | UNEXPECTED | 
+lm_head.dense.bias        | UNEXPECTED | 
+pooler.dense.weight       | MISSING    | 
+pooler.dense.bias         | MISSING    | 
+
+Notes:
+- UNEXPECTED:	can be ignored when loading from different task/architecture; not ok if you expect identical arch.
+- MISSING:	those params were newly initialized because missing from the checkpoint. Consider training on your downstream task.
+scoring flan-t5-base_lr3e-05[top_p0.9] ...
+Loading weights:   0%|          | 0/389 [00:00<?, ?it/s]Loading weights:  61%|██████    | 236/389 [00:00<00:00, 2349.03it/s]Loading weights: 100%|██████████| 389/389 [00:00<00:00, 2445.77it/s]
+[transformers] [1mRobertaModel LOAD REPORT[0m from: roberta-large
+Key                       | Status     | 
+--------------------------+------------+-
+lm_head.layer_norm.weight | UNEXPECTED | 
+lm_head.bias              | UNEXPECTED | 
+lm_head.layer_norm.bias   | UNEXPECTED | 
+lm_head.dense.weight      | UNEXPECTED | 
+lm_head.dense.bias        | UNEXPECTED | 
+pooler.dense.weight       | MISSING    | 
+pooler.dense.bias         | MISSING    | 
+
+Notes:
+- UNEXPECTED:	can be ignored when loading from different task/architecture; not ok if you expect identical arch.
+- MISSING:	those params were newly initialized because missing from the checkpoint. Consider training on your downstream task.
+/usr/local/lib/python3.13/dist-packages/numpy/lib/_nanfunctions_impl.py:1396: RuntimeWarning: All-NaN slice encountered
+  return _nanquantile_unchecked(
+wrote /tmp/chess-commentary-nlp2026/results/decoding_subset3000.md

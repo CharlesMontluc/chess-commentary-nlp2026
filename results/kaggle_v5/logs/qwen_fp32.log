@@ -1,0 +1,90 @@
+/usr/local/lib/python3.13/dist-packages/pandas/core/arrays/masked.py:63: UserWarning: Pandas requires version '1.5.0' or newer of 'bottleneck' (version '1.4.2' currently installed).
+  from pandas.core import (
+Loading weights:   0%|          | 0/290 [00:00<?, ?it/s]Loading weights:   0%|          | 1/290 [00:00<01:10,  4.13it/s]Loading weights:  51%|█████▏    | 149/290 [00:00<00:00, 533.42it/s]Loading weights:  79%|███████▉  | 229/290 [00:00<00:00, 583.24it/s]Loading weights: 100%|██████████| 290/290 [00:00<00:00, 508.87it/s]
+/usr/local/lib/python3.13/dist-packages/peft/import_utils.py:195: UserWarning: Found an incompatible version of torchao. Found version 0.10.0, but only versions above 0.16.0 are supported. torchao support in PEFT is disabled; if you want to use a torchao-quantized model with PEFT, please upgrade torchao.
+  warnings.warn(
+LoRA: 8,798,208 trainable parameters of 502,830,976 (1.75%)
+Fetching 7 files:   0%|          | 0/7 [00:00<?, ?it/s]Fetching 7 files: 100%|██████████| 7/7 [00:00<00:00, 1069.12it/s]
+Fetching 8 files:   0%|          | 0/8 [00:00<?, ?it/s]Fetching 8 files: 100%|██████████| 8/8 [00:00<00:00, 1182.45it/s]
+Fetching 21 files:   0%|          | 0/21 [00:00<?, ?it/s]Fetching 21 files: 100%|██████████| 21/21 [00:00<00:00, 1251.32it/s]
+run /kaggle/working/runs/Qwen2.5-0.5B-Instruct_lr0.0002_fp32 | device cuda fp32 | train 54,191 val 6,376 | 3,386 steps/epoch, 3,386 in all | batch 16 = 4 x 4 | new run
+[transformers] `use_cache=True` is incompatible with gradient checkpointing. Setting `use_cache=False`.
+step 10 epoch 0 train_loss 4.63 lr 1.961e-05 sec_per_step 3.174
+step 50 epoch 0 train_loss 3.789 lr 9.804e-05 sec_per_step 3.23
+step 100 epoch 0 train_loss 3.565 lr 0.0001961 sec_per_step 3.261
+step 150 epoch 0 train_loss 3.483 lr 0.0001971 sec_per_step 3.242
+step 200 epoch 0 train_loss 3.468 lr 0.000194 sec_per_step 3.221
+step 250 epoch 0 train_loss 3.43 lr 0.000191 sec_per_step 3.219
+step 300 epoch 0 train_loss 3.419 lr 0.0001879 sec_per_step 3.235
+step 350 epoch 0 train_loss 3.392 lr 0.0001849 sec_per_step 3.296
+step 400 epoch 0 train_loss 3.378 lr 0.0001819 sec_per_step 3.263
+step 450 epoch 0 train_loss 3.368 lr 0.0001788 sec_per_step 3.268
+step 500 epoch 0 train_loss 3.318 lr 0.0001758 sec_per_step 3.294
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+WARNING:huggingface_hub.utils._http:Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+step 550 epoch 0 train_loss 3.339 lr 0.0001727 sec_per_step 3.24
+step 600 epoch 0 train_loss 3.273 lr 0.0001697 sec_per_step 3.268
+step 650 epoch 0 train_loss 3.291 lr 0.0001666 sec_per_step 3.337
+step 700 epoch 0 train_loss 3.232 lr 0.0001636 sec_per_step 3.235
+step 750 epoch 0 train_loss 3.231 lr 0.0001605 sec_per_step 3.268
+step 800 epoch 0 train_loss 3.276 lr 0.0001575 sec_per_step 3.26
+step 850 epoch 0 train_loss 3.233 lr 0.0001544 sec_per_step 3.244
+step 900 epoch 0 train_loss 3.194 lr 0.0001514 sec_per_step 3.258
+step 950 epoch 0 train_loss 3.229 lr 0.0001484 sec_per_step 3.323
+step 1000 epoch 0 train_loss 3.208 lr 0.0001453 sec_per_step 3.334
+step 1000 val_loss 3.211 best_val_loss 3.211 saved_best True
+step 1050 epoch 0 train_loss 3.246 lr 0.0001423 sec_per_step 12.24
+step 1100 epoch 0 train_loss 3.203 lr 0.0001392 sec_per_step 3.211
+step 1150 epoch 0 train_loss 3.192 lr 0.0001362 sec_per_step 3.257
+step 1200 epoch 0 train_loss 3.243 lr 0.0001331 sec_per_step 3.209
+step 1250 epoch 0 train_loss 3.232 lr 0.0001301 sec_per_step 3.246
+step 1300 epoch 0 train_loss 3.177 lr 0.000127 sec_per_step 3.324
+step 1350 epoch 0 train_loss 3.185 lr 0.000124 sec_per_step 3.245
+step 1400 epoch 0 train_loss 3.144 lr 0.000121 sec_per_step 3.283
+step 1450 epoch 0 train_loss 3.209 lr 0.0001179 sec_per_step 3.27
+step 1500 epoch 0 train_loss 3.172 lr 0.0001149 sec_per_step 3.273
+step 1550 epoch 0 train_loss 3.151 lr 0.0001118 sec_per_step 3.286
+step 1600 epoch 0 train_loss 3.159 lr 0.0001088 sec_per_step 3.292
+step 1650 epoch 0 train_loss 3.15 lr 0.0001057 sec_per_step 3.333
+step 1700 epoch 0 train_loss 3.148 lr 0.0001027 sec_per_step 3.251
+step 1750 epoch 0 train_loss 3.144 lr 9.963e-05 sec_per_step 3.226
+step 1800 epoch 0 train_loss 3.147 lr 9.659e-05 sec_per_step 3.276
+step 1850 epoch 0 train_loss 3.178 lr 9.354e-05 sec_per_step 3.266
+step 1900 epoch 0 train_loss 3.141 lr 9.05e-05 sec_per_step 3.271
+step 1950 epoch 0 train_loss 3.151 lr 8.745e-05 sec_per_step 3.327
+step 2000 epoch 0 train_loss 3.113 lr 8.441e-05 sec_per_step 3.307
+step 2000 val_loss 3.124 best_val_loss 3.124 saved_best True
+step 2050 epoch 0 train_loss 3.129 lr 8.136e-05 sec_per_step 12.66
+step 2100 epoch 0 train_loss 3.128 lr 7.832e-05 sec_per_step 3.331
+step 2150 epoch 0 train_loss 3.1 lr 7.527e-05 sec_per_step 3.329
+step 2200 epoch 0 train_loss 3.059 lr 7.223e-05 sec_per_step 3.356
+step 2250 epoch 0 train_loss 3.146 lr 6.918e-05 sec_per_step 3.281
+step 2300 epoch 0 train_loss 3.054 lr 6.614e-05 sec_per_step 3.281
+step 2350 epoch 0 train_loss 3.124 lr 6.309e-05 sec_per_step 3.251
+step 2400 epoch 0 train_loss 3.12 lr 6.005e-05 sec_per_step 3.234
+step 2450 epoch 0 train_loss 3.099 lr 5.7e-05 sec_per_step 3.289
+step 2500 epoch 0 train_loss 3.092 lr 5.396e-05 sec_per_step 3.267
+step 2550 epoch 0 train_loss 3.1 lr 5.091e-05 sec_per_step 3.321
+step 2600 epoch 0 train_loss 3.089 lr 4.787e-05 sec_per_step 3.31
+step 2650 epoch 0 train_loss 3.045 lr 4.482e-05 sec_per_step 3.35
+step 2700 epoch 0 train_loss 3.114 lr 4.178e-05 sec_per_step 3.303
+step 2750 epoch 0 train_loss 3.047 lr 3.873e-05 sec_per_step 3.344
+step 2800 epoch 0 train_loss 3.106 lr 3.569e-05 sec_per_step 3.326
+step 2850 epoch 0 train_loss 3.095 lr 3.264e-05 sec_per_step 3.312
+step 2900 epoch 0 train_loss 3.15 lr 2.96e-05 sec_per_step 3.297
+step 2950 epoch 0 train_loss 3.094 lr 2.655e-05 sec_per_step 3.357
+step 3000 epoch 0 train_loss 3.071 lr 2.351e-05 sec_per_step 3.351
+step 3000 val_loss 3.073 best_val_loss 3.073 saved_best True
+step 3050 epoch 0 train_loss 3.093 lr 2.046e-05 sec_per_step 12.66
+step 3100 epoch 0 train_loss 3.082 lr 1.742e-05 sec_per_step 3.278
+step 3150 epoch 0 train_loss 3.098 lr 1.437e-05 sec_per_step 3.299
+step 3200 epoch 0 train_loss 3.099 lr 1.133e-05 sec_per_step 3.262
+step 3250 epoch 0 train_loss 3.077 lr 8.283e-06 sec_per_step 3.326
+step 3300 epoch 0 train_loss 3.04 lr 5.238e-06 sec_per_step 3.346
+step 3350 epoch 0 train_loss 3.055 lr 2.192e-06 sec_per_step 3.353
+step 3386 epoch 0 train_loss 3.118 lr 0 sec_per_step 3.3
+step 3386 val_loss 3.068 best_val_loss 3.068 saved_best True
+done: step 3,386 of 3,386, best val loss 3.0677
+Loading weights:   0%|          | 0/290 [00:00<?, ?it/s]Loading weights:   0%|          | 1/290 [00:00<01:45,  2.73it/s]Loading weights:  72%|███████▏  | 208/290 [00:00<00:00, 583.03it/s]Loading weights: 100%|██████████| 290/290 [00:00<00:00, 507.12it/s]
+[transformers] The following generation flags are not valid and may be ignored: ['temperature', 'top_p', 'top_k']. Set `TRANSFORMERS_VERBOSITY=info` for more details.
+val sample: {'claim_precision': 0.4058, 'false_claim_rate': 0.29, 'claim_coverage': 0.484, 'verified_true': 0.128, 'length': 17.482, 'empty_rate': 0.0, 'distinct_1': 0.1132, 'distinct_2': 0.264, 'verified_move_quality': 0.018, 'verified_notation': 0.282, 'verified_check': 0.0, 'verified_mate': 0.044, 'verified_material': 0.088, 'verified_fork': 0.026, 'verified_pin': 0.056, 'bleu': 0.8979, 'chrf': 15.613, 'rouge_l': 0.1115}

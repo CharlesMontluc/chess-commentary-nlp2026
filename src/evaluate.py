@@ -7,6 +7,8 @@ Every metric gets a bootstrap 95% CI, on all rows and on the breakdowns
 The human references are also run through the factuality checker, as a reference point.
 
 Run with:  python -m src.evaluate            (evaluates the two baselines)
+           python -m src.evaluate --checkpoints runs/flan-t5-base_lr0.0001/best [more ...]
+                                         (baselines + trained models, in one report)
 """
 
 import argparse
@@ -19,10 +21,12 @@ import pandas as pd
 from src.baselines.retrieval import RetrievalBaseline
 from src.baselines.template import generate as template_generate
 from src.data import load_examples, load_features, load_test_set
-from src.factuality import ALL_KINDS, CORE_KINDS, claim_counts, extract_claims
+from src.inputs import build_source
+from src.factuality import ALL_KINDS, MAIN_KINDS, SEPARATE_KINDS, VERIFIED_KINDS, claim_counts, extract_claims
 from src.metrics import (
     ScoreFn,
     bertscore_f1,
+    copy_flags,
     bleu_fn,
     bootstrap_ci,
     chrf_fn,
@@ -36,8 +40,8 @@ from src.utils import DEFAULT_CONFIG, REPO_ROOT, load_config
 
 HUMAN = "human"  # the reference comments, evaluated for factuality only
 TEXT_METRICS = ["bleu", "chrf", "rouge_l", "bertscore"]
-FACT_METRICS = ["claim_precision", "false_claim_rate", "claim_coverage"]
-OTHER_METRICS = ["length", "distinct_1", "distinct_2"]
+FACT_METRICS = ["claim_precision", "false_claim_rate", "claim_coverage", "verified_true", "copy_rate"]
+OTHER_METRICS = ["length", "empty_rate", "distinct_1", "distinct_2"]
 
 
 # ---------------------------------------------------------------------------
@@ -66,20 +70,29 @@ def claims_table(texts: list[str], test: pd.DataFrame, thresholds: dict) -> tupl
 
 
 def score_functions(texts: list[str], refs: list[str], claims: pd.DataFrame,
-                    bertscore: np.ndarray | None) -> dict[str, ScoreFn]:
-    """Every metric of one system as a function of row indices."""
-    false = (claims["n_core"] - claims["ok_core"]) > 0
+                    bertscore: np.ndarray | None, sources: list[str] | None = None) -> dict[str, ScoreFn]:
+    """Every metric of one system as a function of row indices. `sources`: the input text
+    of each row, for the copy rate (left out when not given).
+
+    Main metric (claim precision, false-claim rate, coverage) on MAIN_KINDS; verified_true =
+    share of comments with at least one check / mate / material claim verified true."""
+    false = (claims["n_main"] - claims["ok_main"]) > 0
     fns: dict[str, ScoreFn] = {
-        "claim_precision": ratio_fn(claims["ok_core"], claims["n_core"]),
+        "claim_precision": ratio_fn(claims["ok_main"], claims["n_main"]),
         "false_claim_rate": mean_fn(false),
-        "claim_coverage": mean_fn(claims["n_core"] > 0),
+        "claim_coverage": mean_fn(claims["n_main"] > 0),
+        "verified_true": mean_fn(claims["ok_verified"] > 0),
         "length": mean_fn([len(t.split()) for t in texts]),
+        "empty_rate": mean_fn([not t.strip() for t in texts]),
         "distinct_1": distinct_fn(texts, 1),
         "distinct_2": distinct_fn(texts, 2),
     }
+    if sources is not None:
+        fns["copy_rate"] = mean_fn(copy_flags(texts, sources))
     for kind in ALL_KINDS:
         fns[f"precision_{kind}"] = ratio_fn(claims[f"ok_{kind}"], claims[f"n_{kind}"])
         fns[f"coverage_{kind}"] = mean_fn(claims[f"n_{kind}"] > 0)
+        fns[f"verified_{kind}"] = mean_fn(claims[f"ok_{kind}"] > 0)
     if refs is not None:  # text metrics need a reference (not for the human comments themselves)
         fns["bleu"] = bleu_fn(texts, refs)
         fns["chrf"] = chrf_fn(texts, refs)
@@ -157,10 +170,21 @@ def add_claim_context(sample: pd.DataFrame, test: pd.DataFrame, texts_by_system:
 # ---------------------------------------------------------------------------
 
 
+def test_subset(test: pd.DataFrame, n: int, seed: int) -> pd.DataFrame:
+    """A fixed random subset of n test rows (in test order), the same for every run with this seed."""
+    rows = np.sort(np.random.default_rng(seed).choice(len(test), min(n, len(test)), replace=False))
+    return test.iloc[rows].reset_index(drop=True)
+
+
+def predictions_dir(config: dict) -> Path:
+    """Where predictions and per-row BERTScore are cached (git-ignored)."""
+    return REPO_ROOT / config["evaluation"]["results_dir"] / config["evaluation"].get("predictions_subdir", "predictions")
+
+
 def cached_bertscore(system: str, texts: list[str], refs: list[str], config: dict) -> np.ndarray:
     """BERTScore is the slow metric: reuse the per-row values saved next to the predictions
     when the predictions and references are unchanged."""
-    path = REPO_ROOT / config["evaluation"]["results_dir"] / "predictions" / f"{system}.parquet"
+    path = predictions_dir(config) / f"{system}.parquet"
     if path.exists():
         saved = pd.read_parquet(path)
         if ("bertscore" in saved and saved["prediction"].tolist() == list(texts)
@@ -177,13 +201,14 @@ def evaluate(predictions: dict[str, list[str]], test: pd.DataFrame, config: dict
     ev, seed = config["evaluation"], config["seed"]
     thresholds = config["engine"]["thresholds"]
     refs = test["comment"].tolist()
+    sources = [build_source(r) for r in test.to_dict("records")]  # full input (both blocks) for every system
     fns, claims_by_system = {}, {}
     for system, texts in {HUMAN: refs, **predictions}.items():
         print(f"scoring {system} ...")
         claims, claim_lists = claims_table(texts, test, thresholds)
         claims_by_system[system] = claim_lists
         bert = None if system == HUMAN else cached_bertscore(system, texts, refs, config)
-        fns[system] = score_functions(texts, None if system == HUMAN else refs, claims, bert)
+        fns[system] = score_functions(texts, None if system == HUMAN else refs, claims, bert, sources)
 
     results: dict = {"scores": {}, "paired": {}, "subset_sizes": {}}
     for subset, rows in subsets(test).items():
@@ -207,8 +232,9 @@ def _fmt(ci: list | tuple, scale: float = 1.0) -> str:
 
 def markdown_report(results: dict, systems: list[str], extra: str = "") -> str:
     """Human-readable tables (percentages for 0-1 metrics)."""
-    pct = {"rouge_l", "bertscore", "claim_precision", "false_claim_rate", "claim_coverage", "distinct_1", "distinct_2"}
-    scale = lambda m: 100.0 if m in pct or m.startswith(("precision_", "coverage_")) else 1.0
+    pct = {"rouge_l", "bertscore", "claim_precision", "false_claim_rate", "claim_coverage", "verified_true",
+           "copy_rate", "empty_rate", "distinct_1", "distinct_2"}
+    scale = lambda m: 100.0 if m in pct or m.startswith(("precision_", "coverage_", "verified_")) else 1.0
     s = results["scores"]
     lines = ["# Results", "", f"Test set: drop-mode clean test, {results['subset_sizes']['all']:,} rows. "
              "Values: point estimate [95% bootstrap CI]. 0-1 metrics shown as %.", ""]
@@ -230,12 +256,19 @@ def markdown_report(results: dict, systems: list[str], extra: str = "") -> str:
             lines.append(f"| {system} | " + " | ".join(
                 _fmt(s[system][k][metric], scale(metric)) for k in results["subset_sizes"]) + " |")
         lines.append("")
-    table("Factuality per claim kind: precision (% of claims correct)", [f"precision_{k}" for k in ALL_KINDS],
-          "all", [HUMAN] + systems)
-    table("Factuality per claim kind: coverage (% of comments with such a claim)",
-          [f"coverage_{k}" for k in ALL_KINDS], "all", [HUMAN] + systems)
-    lines.append("Core claims (main metric): " + ", ".join(CORE_KINDS) + ". Fork and pin are reported separately.")
-    lines.append("")
+    table("Main factuality kinds: precision (% of claims correct) and coverage (% of comments with such a claim)",
+          [f"{m}_{k}" for k in MAIN_KINDS for m in ("precision", "coverage")], "all", [HUMAN] + systems)
+    table("Claims verified true (% of comments with at least one claim of the kind the checker verified as true)",
+          [f"verified_{k}" for k in VERIFIED_KINDS] + ["verified_true"], "all", [HUMAN] + systems)
+    table("Fork and pin (reported separately): precision and coverage",
+          [f"{m}_{k}" for k in SEPARATE_KINDS for m in ("precision", "coverage")], "all", [HUMAN] + systems)
+    lines.extend([
+        "Main metric (claim precision, false-claim rate, claim coverage): " + ", ".join(MAIN_KINDS) + " claims. "
+        "Check, mate and material claims count only when verified true: on 105 hand-labelled claims the "
+        "checker's 'correct' verdicts were always right, but most of its 'incorrect' verdicts on these kinds "
+        "were words that are not claims about the move (hypotheticals, variations, negations). Fork and pin are "
+        "reported separately. Hand-label sample: 15 claims per kind (results/checker_accuracy.md).",
+        "", "empty_rate: share of empty comments (their BERTScore is set to 0).", ""])
     for name, by_subset in results["paired"].items():
         lines.extend([f"## Paired bootstrap: {name} (difference A - B [95% CI], p-value)", "",
                       "| metric | " + " | ".join(by_subset) + " |", "|---|" + "---:|" * len(by_subset)])
@@ -252,25 +285,81 @@ def markdown_report(results: dict, systems: list[str], extra: str = "") -> str:
 
 
 def main() -> None:
-    """Evaluate the baselines and write results/baselines.{json,md} and the labelling sample."""
-    parser = argparse.ArgumentParser(description="Evaluate the baselines on the test set.")
+    """Evaluate the baselines (and trained checkpoints, if given) on the test set.
+
+    Baselines only: results/baselines.{json,md} and the labelling sample.
+    With checkpoints: results/test_results.{json,md}, baselines and models in the same
+    tables, with paired tests of every model against each baseline.
+    --limit-test N keeps the first N test rows (quick checks only): its results and caches
+    get a _firstN suffix so they never mix with the real ones.
+    """
+    parser = argparse.ArgumentParser(description="Evaluate the baselines and trained models on the test set.")
     parser.add_argument("--config", default=DEFAULT_CONFIG, type=Path)
-    config = load_config(parser.parse_args().config)
-    out = REPO_ROOT / config["evaluation"]["results_dir"]
-    (out / "predictions").mkdir(parents=True, exist_ok=True)
+    parser.add_argument("--checkpoints", nargs="*", default=[], type=Path, help="best/ folders of training runs")
+    parser.add_argument("--name", help="report name (default: baselines, or test_results with checkpoints)")
+    parser.add_argument("--limit-test", type=int, help="only the first N test rows (quick check)")
+    parser.add_argument("--test-subset", type=int, nargs="?", const=-1,
+                        help="a fixed random subset of N test rows (default N: evaluation.test_subset), for ablations")
+    parser.add_argument("--decodings", nargs="+", help="decoding ablation: names in evaluation.decodings; "
+                                                         "every checkpoint is run with each, as <run>[<name>]")
+    parser.add_argument("--reference", help="paired tests of every model against this system "
+                                            "(default: every model against each baseline)")
+    args = parser.parse_args()
+    from src.predict import predict_checkpoint, system_name  # here: src.predict imports src.train, which imports this module
 
+    config = load_config(args.config)
+    name = args.name or ("test_results" if args.checkpoints else "baselines")
     test = load_test_set(config)
+    if args.limit_test:
+        test = test.iloc[:args.limit_test].reset_index(drop=True)
+        name += f"_first{args.limit_test}"
+        config["evaluation"]["predictions_subdir"] = f"predictions_first{args.limit_test}"
+    if args.test_subset:
+        n = config["evaluation"]["test_subset"] if args.test_subset == -1 else args.test_subset
+        test = test_subset(test, n, config["seed"])
+        name += f"_subset{n}"
+        config["evaluation"]["predictions_subdir"] = f"predictions_subset{n}"
+    out = REPO_ROOT / config["evaluation"]["results_dir"]
+    predictions_dir(config).mkdir(parents=True, exist_ok=True)
     print(f"test rows: {len(test):,} (seen {test.seen.sum():,}, move<=10 {test.early.sum():,})")
-    predictions, source = predict_baselines(test, config)
 
-    results, claims_by_system = evaluate(predictions, test, config, comparisons=[("retrieval", "template")])
+    predictions, source = predict_baselines(test, config)
+    models = []
+    decodings = {d: config["evaluation"]["decodings"][d] for d in args.decodings or []}
+    for checkpoint in args.checkpoints:
+        for decoding, generation in (decodings or {None: None}).items():
+            system = system_name(checkpoint) + (f"[{decoding}]" if decoding else "")
+            if system in predictions or system == HUMAN:
+                raise SystemExit(f"two systems named {system!r}")
+            predictions[system] = predict_checkpoint(checkpoint, test, config, predictions_dir(config),
+                                                     generation, system)
+            models.append(system)
+    if args.reference:
+        if args.reference not in predictions:
+            raise SystemExit(f"--reference {args.reference!r} is not one of {list(predictions)}")
+        comparisons = [(m, args.reference) for m in models if m != args.reference]
+    else:
+        comparisons = [("retrieval", "template")] + [(m, b) for m in models for b in ("template", "retrieval")]
+
+    results, claims_by_system = evaluate(predictions, test, config, comparisons=comparisons)
+    results["checkpoints"] = {system_name(c): str(c) for c in args.checkpoints}
+    results["decodings"] = decodings
+    results["test_rows"] = len(test)
     results["retrieval_source"] = source.value_counts().to_dict()
     results["retrieval_source_seen"] = source[test["seen"]].value_counts().to_dict()
-    (out / "baselines.json").write_text(json.dumps(results, indent=1, default=float))
+    (out / f"{name}.json").write_text(json.dumps(results, indent=1, default=float))
 
     extra = ("\n## Retrieval: how the comment was found\n\n" + "\n".join(
         f"- {k}: {v:,} rows" for k, v in results["retrieval_source"].items()) + "\n")
-    (out / "baselines.md").write_text(markdown_report(results, list(predictions), extra))
+    if models:
+        extra += "\n## Checkpoints\n\n" + "\n".join(f"- {s}: `{c}`" for s, c in results["checkpoints"].items()) + "\n"
+    if decodings:
+        extra += "\n## Decodings\n\n" + "\n".join(f"- [{d}]: `{g}`" for d, g in decodings.items()) + "\n"
+    extra += f"\nTest rows: {len(test):,}" + (" (fixed random subset, global seed)" if args.test_subset else "") + "\n"
+    (out / f"{name}.md").write_text(markdown_report(results, list(predictions), extra))
+    if models or args.limit_test or args.test_subset:  # the labelling sample is drawn from the full baseline run only
+        print(f"wrote {out / name}.md")
+        return
 
     texts = {HUMAN: test["comment"].tolist(), **predictions}
     sample = labelling_sample(claims_by_system, texts, test, config["evaluation"]["labels_per_kind"], config["seed"])

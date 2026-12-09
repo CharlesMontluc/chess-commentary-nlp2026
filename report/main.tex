@@ -1,0 +1,727 @@
+\documentclass[11pt,a4paper]{article}
+
+% Every number in the text is followed by a "% source: <file>" comment (results/ or NOTES.md).
+% The only figure (decoding trade-off) is drawn with pgfplots: no image files needed.
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[a4paper,margin=2.4cm]{geometry}
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.16}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{../results/figures/}{figures/}}
+
+\newcommand{\cat}[1]{\texttt{#1}}
+\newcommand{\model}[1]{\textit{``#1''}}
+
+\title{Grounded Move-by-Move Chess Commentary:\\Fine-tuned Generators and a Rule-based Factuality Checker}
+\author{Charles Montluc}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Chess commentary generators are judged mostly by their overlap with human comments, which says
+nothing about whether a comment is true of the position. We study move-by-move commentary
+grounded in Stockfish analysis. Each input gives the position, the move and engine features
+(move quality, centipawn loss, best move, material along the engine line, forks and pins). We
+fine-tune Flan-T5-base and Qwen2.5-0.5B (LoRA) on a game-level re-split of a public dataset of
+forum-style move comments and compare them with a template and a retrieval baseline. We also build a
+rule-based factuality checker and validate it on hand-labelled claims. The checker's main metric
+covers move-quality judgements and move notation, on which it agreed with every hand label.
+Flan-T5 makes fewer false claims than the human comments themselves (false-claim rate 7.9\% vs
+11.4\%), % source: results/kaggle_v5/test_results.md
+while Qwen is closer to the references but makes false claims as often as retrieval. Ablations
+show that the engine features carry the factuality. No decoding we tried increased diversity
+without a factuality cost. A labelled error analysis of 120 comments % source: results/error_analysis.md
+shows the main weakness the
+metric cannot see: about six in ten comments are repetition loops that say little, % source: results/error_analysis.md
+so a low false-claim rate partly reflects a model that commits to few claims.
+\end{abstract}
+
+% ---------------------------------------------------------------------------
+\section{Introduction}
+% ---------------------------------------------------------------------------
+
+Commenting a chess move means saying what the move does and whether it is good: ``a blunder
+that drops the knight'', ``pins the rook to the king''. Such statements are checkable. A chess
+engine can tell whether the move lost material, whether a pin exists, and how much evaluation the
+move gave away. This makes chess commentary a convenient testbed for a problem that is hard to
+measure elsewhere: neural text generators produce fluent text that is not supported by their
+input~\citep{maynez2020faithfulness,ji2023hallucination}. For a learner reading commentary, a
+confident false judgement (praising a blunder) is worse than no comment at all.
+
+Most chess commentary work evaluates with BLEU or similar reference-overlap
+metrics~\citep{jhamtani2018chess,zang2019chess}. Reference overlap is a weak signal here: human
+comments on the same move differ widely, and a comment can share many words with the reference
+while misjudging the move. We therefore ask three questions. \textbf{(RQ1)} Do fine-tuned
+generators conditioned on engine features produce comments whose checkable claims are true?
+\textbf{(RQ2)} Which inputs, data choices and decoding settings matter for factuality, as opposed
+to reference overlap? \textbf{(RQ3)} What kinds of errors remain, and which of them does an
+automatic checker miss?
+
+\paragraph{Contributions.}
+(1) A cleaned, game-level re-split of a public commentary dataset, fixing a train/test leak in the
+official split (Section~\ref{sec:data}).
+(2) Engine features from Stockfish~19 and an input format shared by a seq2seq and a decoder-only
+model (Sections~\ref{sec:engine}--\ref{sec:models}).
+(3) A rule-based factuality checker, validated on hand-labelled claims. The validation decides
+which claim kinds enter the main metric (Section~\ref{sec:checker}).
+(4) An evaluation with bootstrap confidence intervals and paired tests, four ablations and a
+decoding study, including a pre-specified decoding rule whose outcome we report but do not adopt
+(Section~\ref{sec:results}).
+(5) A hand-labelled error analysis of 120 comments % source: results/error_analysis.md
+that separates what the checker sees from what
+it cannot see (Section~\ref{sec:errors}).
+
+% ---------------------------------------------------------------------------
+\section{Related Work}
+% ---------------------------------------------------------------------------
+
+\paragraph{Chess commentary generation.}
+\citet{jhamtani2018chess} collected move-by-move commentary from the GameKnot forum, trained
+generators on board and move features, and relied on human evaluation because BLEU barely separates
+systems. \citet{zang2019chess} trained a neural chess engine jointly with the generator.
+\citet{lee2022chess} conditioned a language model on the output of a symbolic engine, and human
+judges preferred its comments. \citet{kim2025concept} prioritise engine-derived concepts for an
+LLM and propose an LLM-based evaluator. Our setting is closest to \citet{lee2022chess}; we differ
+in measuring factuality claim by claim against the same engine, and in validating that measurement
+with hand labels.
+
+\paragraph{Data-to-text generation and its evaluation.}
+\citet{wiseman2017challenges} showed that neural sports summaries often contradict the input
+records, and proposed extractive evaluation of the facts a summary states.
+\citet{puduppully2019content} added content selection and planning. \citet{dhingra2019parent}
+proposed PARENT, which rewards n-grams supported by the table, and \citet{dusek2020nli} detect
+omissions and hallucinations with natural language inference. Our checker follows the extractive
+line: claims are extracted with rules and checked against structured engine data.
+
+\paragraph{Factuality and hallucination.}
+\citet{maynez2020faithfulness} found that abstractive summaries often contain unsupported content
+and that overlap metrics correlate poorly with faithfulness. \citet{kryscinski2020factcc} trained a
+factual-consistency classifier; \citet{ji2023hallucination} survey hallucination. In chess many
+claims can be verified exactly, without a learned judge.
+
+\paragraph{Models, decoding and evaluation.}
+We fine-tune Flan-T5~\citep{chung2022flan}, an instruction-tuned T5~\citep{raffel2020t5}, and
+Qwen2.5-0.5B-Instruct~\citep{qwen2024qwen25} with LoRA~\citep{hu2022lora}. Greedy and beam search
+produce repetitive text, and sampling trades this for
+incoherence~\citep{holtzman2020degeneration,welleck2020unlikelihood}. We measure diversity with
+distinct-$n$~\citep{li2016diversity}. Reference overlap is measured with BLEU~\citep{papineni2002bleu},
+chrF~\citep{popovic2015chrf}, ROUGE-L~\citep{lin2004rouge} and BERTScore~\citep{zhang2020bertscore}.
+Significance uses the paired bootstrap~\citep{koehn2004significance,dror2018hitchhiker}, and
+intervals on small labelled samples use the Wilson score interval~\citep{wilson1927probable}.
+
+% ---------------------------------------------------------------------------
+\section{Methodology}
+% ---------------------------------------------------------------------------
+
+\subsection{Data}\label{sec:data}
+
+We use \texttt{pilipolio/chess-positions-concepts}~\citep{pilipolio2024dataset}, move-by-move
+comments in the style of forum annotations (similar to the GameKnot commentary
+of~\citet{jhamtani2018chess}); the dataset card is empty and does not name the source. It has 97,995 % source: NOTES.md (Phase 1, sizes)
+commented moves from 12,552 % source: NOTES.md (Phase 1, split leak)
+games. Each row gives the position before and after the move, the move in SAN, the human comment and
+a list of ``concepts'' (12 % source: NOTES.md (Phase 1, concepts)
+names such as \texttt{pin} or \texttt{mating\_threat}). All moves were checked to be legal and to
+reproduce the next position.
+
+\paragraph{Game-level re-split.}
+The official split leaks: 9,302 % source: NOTES.md (Phase 1, split leak)
+games appear in both the official train and test files, so a model can be tested on moves of games
+it was trained on. We merge both files and split by game, 70/10/20 % source: NOTES.md (Split)
+(train/validation/test), with a fixed seed. This gives 8,786, 1,255 and 2,511 % source: NOTES.md (Split)
+games, and no game is in more than one split.
+
+\paragraph{Cleaning.}
+Comments are normalised and glued words from the scraping (``thethreat'') are split by a
+conservative frequency rule that never touches notation. Rows are flagged, never deleted: under 3
+or over 40 words, % source: NOTES.md (Quality flags)
+no chess vocabulary, chat, non-English, pasted engine output, duplicates. The 1,993 % source: NOTES.md (Phase 1, concepts)
+multi-concept lists, exported in a broken format, are repaired.
+
+\paragraph{Truncate and drop modes.}
+Long comments are handled in two ways. In \emph{truncate} mode (training default) a comment over
+40 words keeps its first two sentences, with a chess-aware sentence splitter, and is flagged only if
+it is still over 80 words. % source: NOTES.md (Decisions after phase 1, item 3)
+In \emph{drop} mode they are flagged. Clean training rows: 54,191 (truncate, used for training)
+and 44,630 (drop). % source: NOTES.md (Numbers after these decisions)
+Every model is tested on the drop-mode clean test split, 12,561 rows % source: NOTES.md (Evaluation protocol)
+of untouched human comments, none longer than 40 words. % source: NOTES.md (Evaluation protocol)
+
+\paragraph{Breakdowns.}
+A test row is \emph{seen} if its (position, move) pair occurs in the training split: 762 of 12,561 rows (6.1\%). % source: NOTES.md (Evaluation protocol)
+Rows with full-move number $\le 10$ form the \emph{opening} bucket: 3,363 rows. % source: NOTES.md (Evaluation protocol)
+
+\paragraph{Concepts are oracle input.}
+The concept labels were produced by an LLM \emph{from the reference comment}, so at test time
+they leak part of the answer; a real user has no such labels. The final models use them, and the
+\texttt{no\_concepts} ablation measures their effect (Section~\ref{sec:ablations}).
+
+\subsection{Engine features}\label{sec:engine}
+
+Every position before and after each move is analysed with Stockfish~19~\citep{stockfish} at fixed
+depth 14, % source: NOTES.md (Step 0)
+with the hash cleared before each position so results do not depend on analysis order:
+165,081 % source: NOTES.md (Step 0, full run)
+unique positions. Scores are from the mover's point of view and clipped to $\pm$1000 centipawns, a
+forced mate counting as the cap. % source: NOTES.md (Step 0, conventions)
+The centipawn loss is $\max(0, e_{\mathrm{before}} - e_{\mathrm{after}})$ and gives the move class: best
+(engine's first choice), good, inaccuracy ($\ge$50), mistake ($\ge$100) or blunder ($\ge$300). % source: NOTES.md (Step 0, conventions)
+Material won or lost is read along the move plus 4 plies % source: NOTES.md (Step 0, material)
+of the engine's line. Pins (the king or a more valuable rook or queen behind the pinned piece) and
+forks of the moved piece (two or more valuable or undefended targets) are detected. Move classes over the
+dataset: best 40.9\%, good 30.1\%, inaccuracy 9.7\%, mistake 12.8\%, blunder 6.5\%. % source: NOTES.md (Step 0, full run)
+
+\subsection{Input format}
+
+The input is one line of text shared by both models, for example:
+\begin{quote}\footnotesize\ttfamily\raggedright
+comment on this chess move | position: <FEN> | move: 29... Nc2 (black knight) |\\
+engine: mistake, loss 105 cp, eval 536 -> 431 for the mover, best Nb3, reply Qc1 |\\
+line: wins bishop | fork: queen, rook | pins: 1 by the mover | concepts: fork % source: NOTES.md (Step 3, input text)
+\end{quote}
+The \emph{engine} block (engine, line, fork, pins) and the \emph{concepts} block can be switched off
+for ablations. Inputs average 122 T5 tokens (maximum 171, limit 256); % source: NOTES.md (Step 3, input text)
+0.37\% of targets exceed the 128-token limit. % source: NOTES.md (Step 3, input text)
+
+\subsection{Models and training}\label{sec:models}
+
+\paragraph{Baselines.}
+The \emph{template} baseline writes one rule-based sentence from the engine features (``Blunder:
+drops the knight after Bxc1.'', % source: results/kaggle_v5/predictions/template.parquet, row game_10188 / 23 / white
+``A mistake, exf6 was better.''). % source: results/kaggle_v5/predictions/template.parquet, row game_10036 / 13 / white The \emph{retrieval} baseline
+returns the comment of an exact (position, move) match in the training data when one exists;
+otherwise, among training moves with the same move class, piece, capture and check, the comment of
+the most similar board after the move (cosine similarity of one-hot piece encodings).
+
+\paragraph{Flan-T5-base (full fine-tuning).}
+We use plain PyTorch: AdamW (weight decay 0.01), linear warm-up over 3\% of steps then linear decay,
+gradient clipping 1.0, batch 16, 3 epochs (10,158 steps), learning rate $3\times10^{-5}$, bf16 mixed
+precision, on a Colab GPU. % source: NOTES.md (Step 3, loop; Compute limit)
+The checkpoint with the lowest validation loss is kept (2.9433). % source: NOTES.md (Compute limit)
+A sweep over $3\times10^{-5}$, $10^{-4}$ and $3\times10^{-4}$ was planned, but the free GPU quota ran
+out after the first run, which therefore became the final model (Section~\ref{sec:limits}).
+
+\paragraph{Qwen2.5-0.5B-Instruct (LoRA).}
+The input is the user turn of Qwen's chat template and the comment the assistant turn; the loss is
+on the answer tokens only. LoRA has rank 16, $\alpha=32$, dropout 0.05, on every linear layer of the
+transformer blocks: 8,798,208 trainable parameters, 1.8\% of the model. % source: NOTES.md (Task 2)
+The learning rate is $2\times10^{-4}$, % source: NOTES.md (Task 2)
+with the same optimiser and schedule as Flan-T5, for 1 epoch (3,386 steps). % source: results/kaggle_v5/runs.md
+It was trained on Kaggle (two T4 GPUs, which ran Qwen and the ablations side by side; the whole session took about 5 hours). % source: NOTES.md (Kaggle version 5)
+A pre-training fp16 check rejected fp16, so Qwen trained in fp32, % source: NOTES.md (Kaggle version 5)
+with each batch of 16 split into % source: NOTES.md (Kaggle run 1 failed: Qwen out of memory)
+micro-batches whose token-weighted gradients sum to those of the full batch.
+
+All models decode greedily with at most 128 new tokens. % source: NOTES.md (Step 3, decoding fixed)
+
+\subsection{Factuality checker}\label{sec:checker}
+
+The checker extracts claims from a comment with regular expressions and checks each against the
+engine data in three positions: before the move, after it, and after the engine's best reply. Claim
+kinds are \emph{move quality} (``blunder'', ``?'', ``good move'', ``!'', checked against the
+centipawn-loss thresholds above), \emph{notation} (every written move must be legal in one of the
+three positions), \emph{check}, \emph{mate}, \emph{material} (``wins a pawn'', with the named piece,
+along the 4-ply line), \emph{fork} and \emph{pin}. Annotation glyphs count only at the start of the
+comment or attached to the played move, since a ``?'' in prose is usually a question.
+
+\paragraph{Validation on hand labels.}
+We labelled 105 % source: results/checker_accuracy.md
+extracted claims, 15 per kind, % source: results/checker_accuracy.md
+from human and retrieved comments, as correct, incorrect, unsure or \emph{not a claim}
+(the words state nothing checkable about the move). Table~\ref{tab:checker} summarises the result.
+Extraction, not verification, is the main source of error: 35 of 103 decided labels are not claims
+(34\%), % source: NOTES.md (Hand labels: results)
+mostly words inside hypotheticals, variations or conditionals (17 cases). % source: NOTES.md (Hand labels: results)
+On real claims the checker agrees with the label 95.6\% of the time, % source: results/checker_accuracy.md
+and whenever it says ``correct'' it is right (100\%). % source: results/checker_accuracy.md
+
+\begin{table}[t]
+\centering\small
+\caption{Checker validation on 105 hand-labelled claims (15 per kind). Extraction error = share
+labelled ``not a claim''; accuracy = agreement on real claims.}
+\label{tab:checker}
+\begin{tabular}{lrrrr}
+\toprule
+group & labelled & extraction error \% & real claims & accuracy \% \\
+\midrule
+main (move quality, notation) & 30 & 0.0 & 30 & 100.0 \\ % source: results/checker_accuracy.md
+verified only (check, mate, material) & 45 & 51.2 & 21 & 85.7 \\ % source: results/checker_accuracy.md
+separate (fork, pin) & 30 & 43.3 & 17 & 100.0 \\ % source: results/checker_accuracy.md
+all & 105 & 34.0 & 68 & 95.6 \\ % source: results/checker_accuracy.md
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Metric design (decided before any model result).}
+The \textbf{main metric} uses move-quality and notation claims only: 0\% extraction errors and 100\%
+agreement on 15 + 15 claims. % source: results/checker_accuracy.md
+It has three parts: \emph{claim precision} (correct / all main claims), the \emph{false-claim rate}
+(share of comments with at least one false main claim) and \emph{coverage} (share of comments with
+at least one main claim). For check, mate and material, the checker's ``incorrect'' verdicts were
+almost never real false claims, so these kinds count only when \emph{verified true} (share of
+comments with at least one such claim verified). Fork and pin are reported separately. Coverage must
+be read with precision: a model that states nothing has no false claims.
+
+\subsection{Evaluation protocol}
+
+Besides the factuality metrics we report BLEU, chrF, ROUGE-L and BERTScore (roberta-large,
+rescaled), comment length, distinct-1/2 (on a fixed number of distinct rows, so that systems are
+compared at equal sample size) and a \emph{copy rate} (comments whose word 4-grams mostly occur in
+the input; 0.0\% for every system reported here). % source: results/kaggle_v5/test_results.md
+Every number has a 95\% bootstrap confidence interval with 1,000 resamples and a fixed seed, % source: configs/config.yaml (evaluation.n_bootstrap)
+and every comparison we claim uses a paired bootstrap test on the same rows.
+
+% ---------------------------------------------------------------------------
+\section{Experiments and Results}\label{sec:results}
+% ---------------------------------------------------------------------------
+
+\subsection{Setup and hyperparameter tuning}
+
+What was tuned, and what was not:
+\begin{itemize}\setlength\itemsep{0pt}
+\item \textbf{Learning rate.} A sweep over $3\times10^{-5}$, $10^{-4}$ and $3\times10^{-4}$ for
+Flan-T5-base at 3 epochs was planned; the compute budget (free GPU quota) ended it after the first
+run, % source: NOTES.md (Compute limit)
+so the final model's $3\times10^{-5}$ was not selected. The only learning-rate comparison is
+$3\times10^{-5}$ vs $10^{-4}$ at the ablation budget (Section~\ref{sec:ablations}). Qwen uses the
+standard LoRA rate $2\times10^{-4}$, untuned. % source: NOTES.md (After the task-2 review)
+\item \textbf{Epochs and checkpoint.} The final Flan-T5 trains for 3 epochs and keeps the checkpoint
+with the lowest validation loss. Its validation loss was 3.047 after 0.9 epochs and 2.943 at the end, % source: NOTES.md (Task 3: ablation setup)
+so most of the gain comes in the first epoch; this justified 1-epoch budgets for the ablations and
+for Qwen.
+\item \textbf{Decoding.} Six decodings were compared on 3,000 test rows, and the last three were
+judged by a rule fixed before their results (Section~\ref{sec:decoding}).
+\item \textbf{Fixed, not tuned:} LoRA rank and target layers, batch size, warm-up and weight decay.
+\end{itemize}
+
+\subsection{Main results}
+
+Table~\ref{tab:main} gives the main results on the 12,561 test rows. % source: results/kaggle_v5/test_results.md
+
+\begin{table}[t]
+\centering\small
+\caption{Test results (drop-mode clean test split, 12,561 rows; 95\% bootstrap CIs in brackets).
+Prec.\ = claim precision, FCR = false-claim rate, Cov.\ = coverage, Ver.\ = verified true, D-2 =
+distinct-2; all in \%.}
+\label{tab:main}
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lrrrrrrr}
+\toprule
+system & chrF & BERTScore & Prec. & FCR & Cov. & Ver. & D-2 \\
+\midrule
+human & -- & -- & 73.5 & 11.4 {\scriptsize[10.8, 11.9]} & 33.6 & 10.8 & 78.1 \\ % source: results/kaggle_v5/test_results.md
+template & 5.7 & 18.5 & 100.0 & 0.0 & 49.1 & 27.5 & 20.7 \\ % source: results/kaggle_v5/test_results.md
+retrieval & 15.3 & 8.1 & 36.7 & 24.6 {\scriptsize[23.8, 25.4]} & 35.2 & 5.8 & 75.4 \\ % source: results/kaggle_v5/test_results.md
+Flan-T5-base & 11.6 & 9.1 & 83.3 & \textbf{7.9} {\scriptsize[7.4, 8.3]} & 43.2 & 22.5 & 6.9 \\ % source: results/kaggle_v5/test_results.md
+Qwen2.5-0.5B LoRA & 15.7 & 14.8 & 43.3 & 29.1 {\scriptsize[28.3, 29.9]} & 47.6 & 12.3 & 20.9 \\ % source: results/kaggle_v5/test_results.md
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Baselines.}
+The template is 100\% precise by construction, % source: results/kaggle_v5/test_results.md
+since it is written from the features the checker uses: this is a sanity check of the checker, not
+a result. Retrieval reuses real comments from other games, so its claims are mostly about another
+board: claim precision 36.7\%. % source: results/kaggle_v5/test_results.md
+Human comments are 73.5\% precise by the checker, % source: results/kaggle_v5/test_results.md
+partly because annotators misjudge moves and partly because of the checker's remaining errors.
+chrF ranks retrieval first and BERTScore the template.
+
+\paragraph{Flan-T5 vs retrieval and Qwen.}
+Flan-T5 is the most factual generator. Against retrieval, its false-claim rate is 16.7 points lower
+[$-$17.6, $-$15.8], % source: results/kaggle_v5/test_results.md (paired, flan vs retrieval)
+and its claim precision 46.6 points higher [+45.1, +48.1], % source: results/kaggle_v5/test_results.md (paired, flan vs retrieval)
+both $p<0.001$, while its chrF is 3.6 points lower [$-$3.8, $-$3.5]. % source: results/kaggle_v5/test_results.md (paired, flan vs retrieval)
+Its false-claim rate is also below that of the human comments (7.9\% vs 11.4\%, non-overlapping
+intervals). % source: results/kaggle_v5/test_results.md
+Its weakness is repetition: distinct-2 is 6.9\% against 78.1\% for humans. % source: results/kaggle_v5/test_results.md
+Qwen is closer to the references (best chrF and BERTScore of the two models) but makes false claims
+more often than retrieval (+4.5 points [+3.4, +5.7], $p<0.001$). % source: results/kaggle_v5/test_results.md (paired, qwen vs retrieval)
+We have no paired test of Flan-T5 against Qwen; their intervals do not overlap on any factuality
+metric. The comparison mixes model and training budget: Qwen had 1 epoch and an untuned learning
+rate, Flan-T5 3 epochs.
+
+The two models make different kinds of claims. Flan-T5's main claims are mostly move judgements
+(move-quality coverage 41.1\%, precision 81.4\%), % source: results/kaggle_v5/test_results.md
+and it rarely writes moves (notation coverage 6.1\%, precision 95.6\%). % source: results/kaggle_v5/test_results.md
+Qwen writes moves in 46.7\% of comments, and only 43.2\% of the moves it writes are legal in the
+positions considered. % source: results/kaggle_v5/test_results.md
+
+\paragraph{Seen vs unseen, opening vs later.}
+Factuality is best where the training data already has the answer. Flan-T5's false-claim rate is
+1.4\% on seen (position, move) pairs [0.7, 2.4] and 8.3\% on unseen ones [7.8, 8.8], % source: results/kaggle_v5/test_results.md
+and 3.8\% in the opening [3.2, 4.5] against 9.3\% later [8.8, 9.9]. % source: results/kaggle_v5/test_results.md
+Seen rows are almost all opening moves (735 of 762), % source: NOTES.md (Evaluation protocol)
+so the two breakdowns overlap. Retrieval shows the same effect more strongly: its claim precision is
+61.7\% on seen rows, where the exact key finds the original commentary, and 35.3\% on unseen rows. % source: results/kaggle_v5/test_results.md
+
+\subsection{Ablations}\label{sec:ablations}
+
+Each ablation changes one factor of Flan-T5-base, trained for 1 epoch on a fixed subset of
+2,380 training games (15,001 clean rows, 937 steps), % source: NOTES.md (Reduced plan, final version)
+and is tested on a fixed random subset of 3,000 test rows with paired tests against the
+\texttt{full} model at the same budget (Table~\ref{tab:ablations}). % source: results/kaggle_v5/ablations_subset3000.md
+
+\begin{table}[t]
+\centering\small
+\caption{Ablations (Flan-T5-base, 1 epoch, 15k-row game subset; 3,000 test rows). Differences
+against \texttt{full} with paired 95\% CIs; $p<0.01$ unless given.}
+\label{tab:ablations}
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lrrrrr}
+\toprule
+run & val.\ loss & chrF & claim precision & false-claim rate & coverage \\
+\midrule
+full & 3.299 & 10.7 & 95.2 & 1.3 & 22.6 \\ % source: results/kaggle_v5/runs.md, ablations_subset3000.md
+no\_engine & 3.315 & +1.0 & $-$13.3 {\scriptsize[$-$16.2, $-$10.5]} & +2.5 {\scriptsize[+1.9, +3.2]} & $-$5.1 \\ % source: results/kaggle_v5/ablations_subset3000.md
+no\_concepts & 3.355 & $-$0.7 & +1.4 {\scriptsize($p$=0.09)} & $-$0.6 {\scriptsize[$-$1.0, $-$0.2]} & $-$5.2 \\ % source: results/kaggle_v5/ablations_subset3000.md
+raw\_data & 3.280 & $-$1.1 & $-$1.9 {\scriptsize($p$=0.08)} & $-$0.1 {\scriptsize($p$=0.60)} & $-$8.9 \\ % source: results/kaggle_v5/ablations_subset3000.md
+lr $10^{-4}$ & 3.119 & +0.7 & $-$32.5 {\scriptsize[$-$35.2, $-$29.9]} & +20.8 {\scriptsize[+19.4, +22.5]} & +31.4 \\ % source: results/kaggle_v5/ablations_subset3000.md
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Engine features carry the factuality.}
+Without the engine block, claim precision drops by 13.3 points and the false-claim rate almost
+triples (1.3\% to 3.8\%), % source: results/kaggle_v5/ablations_subset3000.md
+while chrF \emph{rises} by 1.0. % source: results/kaggle_v5/ablations_subset3000.md
+Reference overlap does not see the loss of grounding.
+
+\paragraph{Concepts.}
+Removing the leaked concepts does not hurt factuality: precision +1.4 ($p=0.09$), false-claim rate
+$-$0.6 points. % source: results/kaggle_v5/ablations_subset3000.md
+What drops is coverage ($-$5.2) and chrF ($-$0.7). % source: results/kaggle_v5/ablations_subset3000.md
+So the factuality results do not rely on the leak, but the reference-overlap scores of models given
+concepts (the final Flan-T5 and Qwen) are optimistic for a realistic setting.
+
+\paragraph{Raw vs clean data.}
+Training on uncleaned rows of the same games changes factuality by less than the test noise but
+lowers coverage ($-$8.9) and chrF ($-$1.1). % source: results/kaggle_v5/ablations_subset3000.md
+This comparison also mixes data amount: the raw run sees 26\% more rows. % source: NOTES.md (Reduced plan, final version)
+
+\paragraph{Learning rate.}
+At $10^{-4}$ the validation loss is lower (3.119 vs 3.299) % source: results/kaggle_v5/runs.md
+but the false-claim rate is 20.8 points higher. % source: results/kaggle_v5/ablations_subset3000.md
+The model writes longer comments with more claims (coverage +31.4), % source: results/kaggle_v5/ablations_subset3000.md
+and more of them are wrong. Selecting the learning rate by validation loss, the usual practice,
+would have chosen the less factual model: fit to human style is not a proxy for factuality.
+
+\subsection{Decoding: no diversity without a factuality cost}\label{sec:decoding}
+
+Greedy decoding repeats itself, so we compared five alternatives on the same 3,000 rows
+(Table~\ref{tab:decoding}, Figure~\ref{fig:decoding}). Before seeing the results of the last three,
+we fixed a rule: among the repetition-controlled variants whose distinct-2 is at least $3\times$
+greedy's, pick the lowest false-claim rate; if none qualifies, keep greedy. % source: NOTES.md (Run B prepared)
+
+\begin{table}[t]
+\centering\small
+\caption{Decoding of the final Flan-T5 on 3,000 test rows; false-claim rate difference against
+greedy with paired 95\% CIs (all $p<0.01$). nr3 = no repeated 3-gram; rp = repetition penalty.}
+\label{tab:decoding}
+\begin{tabular}{lrrrr}
+\toprule
+decoding & false-claim rate & vs greedy & distinct-2 & chrF \\
+\midrule
+greedy & 8.6 & -- & 6.7 & 11.6 \\ % source: results/kaggle_v5/decoding_subset3000.md
+beam 4 & 24.5 & +15.9 {\scriptsize[+14.2, +17.6]} & 7.9 & 10.3 \\ % source: results/kaggle_v5/decoding_subset3000.md
+top-$p$ 0.9 & 19.5 & +10.9 {\scriptsize[+9.3, +12.6]} & 68.7 & 15.6 \\ % source: results/kaggle_v5/decoding_subset3000.md
+greedy + nr3 & 9.1 & +0.5 {\scriptsize[+0.2, +0.9]} & 12.8 & 13.7 \\ % source: results/kaggle_b/decoding_b_subset3000.md
+greedy + nr3 + rp 1.2 & 11.0 & +2.5 {\scriptsize[+1.8, +3.2]} & 12.7 & 14.2 \\ % source: results/kaggle_b/decoding_b_subset3000.md
+beam 4 + nr3 & 25.3 & +16.8 {\scriptsize[+14.9, +18.6]} & 20.6 & 11.0 \\ % source: results/kaggle_b/decoding_b_subset3000.md
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=0.78\linewidth, height=5.6cm,
+  xlabel={distinct-2 (\%)}, ylabel={false-claim rate (\%)},
+  xmin=0, xmax=85, ymin=0, ymax=30,
+  grid=major, grid style={draw=gray!20},
+  tick label style={font=\small}, label style={font=\small},
+  every node near coord/.append style={font=\scriptsize},
+]
+% source: results/kaggle_v5/decoding_subset3000.md, results/kaggle_b/decoding_b_subset3000.md (3,000 rows)
+\addplot[only marks, mark=*, color=blue!70!black] coordinates {
+  (6.7,8.6) (12.8,9.1) (12.7,11.0) (7.9,24.5) (20.6,25.3) (68.7,19.5)};
+\addplot[only marks, mark=square*, color=gray] coordinates {(78.1,11.4)}; % source: results/kaggle_b/decoding_b_subset3000.md (human)
+\node[anchor=north west, font=\scriptsize] at (axis cs:6.7,8.6) {greedy};
+\node[anchor=west, font=\scriptsize] at (axis cs:13.6,8.6) {greedy+nr3};
+\node[anchor=west, font=\scriptsize] at (axis cs:13.6,11.6) {greedy+nr3+rp};
+\node[anchor=west, font=\scriptsize] at (axis cs:9.0,23.4) {beam 4};
+\node[anchor=south west, font=\scriptsize] at (axis cs:20.6,25.3) {beam 4+nr3};
+\node[anchor=south, font=\scriptsize] at (axis cs:68.7,19.5) {top-$p$ 0.9};
+\node[anchor=south, font=\scriptsize] at (axis cs:78.1,11.4) {human};
+\end{axis}
+\end{tikzpicture}
+\caption{Diversity against factuality for each decoding of the final Flan-T5 (3,000 test rows;
+human comments for reference). Moving right costs factuality for every decoding we tried.}
+\label{fig:decoding}
+\end{figure}
+
+\paragraph{The rule's outcome.}
+Only beam 4 + nr3 qualifies, and only just (distinct-2 20.6 against a floor of 20.2), % source: NOTES.md (Run B: results)
+so the rule never compared factuality: it had a single candidate. On the full test split this
+decoding has a false-claim rate of 25.7\% against 7.9\% for greedy (+17.8 points [+17.0, +18.6]) % source: results/kaggle_b/beam4_nr3_vs_greedy.md
+and a claim precision 20.6 points lower [$-$21.8, $-$19.4], % source: results/kaggle_b/beam4_nr3_vs_greedy.md
+for distinct-2 of 21.0\% instead of 6.9\%. % source: results/kaggle_b/beam4_nr3_vs_greedy.md
+The extra false claims are move judgements: move-quality precision falls from 81.4\% to 43.4\% % source: results/kaggle_b/beam4_nr3_vs_greedy.md
+while notation precision stays near 96\%. % source: results/kaggle_b/beam4_nr3_vs_greedy.md
+It also scores \emph{better} on BERTScore (+7.1) and BLEU (+1.3), % source: results/kaggle_b/beam4_nr3_vs_greedy.md
+another case of reference overlap rewarding the less factual output.
+
+\paragraph{Decision.}
+We report the rule's outcome as a finding and keep greedy as the primary system. The main test
+results were greedy before the rule existed, and the rule only chose a decoding for an additional
+run. The project's measure is factuality, and a system with three times greedy's false-claim rate,
+higher than the human comments' 11.4\%, % source: results/kaggle_v5/test_results.md
+is not the one to report as the model. The finding is that \emph{no decoding we tried gets more
+varied comments without a factuality cost}. The cheapest trade is greedy + nr3, which almost doubles
+distinct-2 (6.7 to 12.8) for +0.5 points of false-claim rate. % source: results/kaggle_b/decoding_b_subset3000.md
+Our demo uses it for readability, and says so on the page.
+
+% ---------------------------------------------------------------------------
+\section{Error Analysis}\label{sec:errors}
+% ---------------------------------------------------------------------------
+
+The checker measures one kind of error. To see the others, we labelled 120 test comments of the final
+Flan-T5 (greedy) by hand. % source: results/error_analysis.md
+
+\subsection{Protocol}
+
+\paragraph{Sample.}
+The sample has two halves of 60. The \emph{random} half is drawn uniformly from the 12,561 test rows. % source: results/error_analysis.md
+The \emph{flagged} half is drawn from the other rows where the checker finds at least one false
+main claim, 989 of 12,561 comments. % source: NOTES.md (Error analysis tool)
+Both use a fixed seed, and the 120 rows are shuffled. The random half estimates how often each
+error occurs; the flagged half over-represents what the checker sees. Headline rates below are
+therefore read from the random half, with Wilson 95\% intervals.
+
+\paragraph{Categories.}
+Each comment gets one primary category from a fixed list of nine and optionally a secondary one
+(definitions in Appendix~\ref{app:categories}, Table~\ref{tab:categories}),
+plus a free-text note. A labelling tool shows both boards, the engine data, the comment with the
+checker's verdicts coloured, the human comment and Qwen's comment for the same move. A single
+annotator (the author) labelled all comments.
+
+\subsection{Quantitative results}
+
+Table~\ref{tab:errors} gives the primary categories per half, and the share of random-half comments
+where each category is the primary \emph{or} the secondary label.
+
+\begin{table}[t]
+\centering\small
+\caption{Error categories of the final Flan-T5 (greedy). Random half: \% [Wilson 95\% CI]; the
+last column counts a comment for its primary or its secondary label.}
+\label{tab:errors}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lrrr}
+\toprule
+& \multicolumn{2}{c}{primary category} & primary or secondary \\
+\cmidrule(lr){2-3}
+category & flagged ($n$=60) & random ($n$=60) & random ($n$=60) \\
+\midrule
+\cat{repetition\_loop} & 22 (37\%) & 37 (62\% [49, 73]) & 63.3 [50.7, 74.4] \\ % source: results/error_analysis.md
+\cat{misses\_main\_point} & 1 (2\%) & 3 (5\% [2, 14]) & 45.0 [33.1, 57.5] \\ % source: results/error_analysis.md
+\cat{wrong\_piece\_square\_or\_side} & 5 (8\%) & 5 (8\% [4, 18]) & 11.7 [5.8, 22.2] \\ % source: results/error_analysis.md
+\cat{other} & 8 (13\%) & 3 (5\% [2, 14]) & 10.0 [4.7, 20.1] \\ % source: results/error_analysis.md
+\cat{invented\_tactic} & 6 (10\%) & 4 (7\% [3, 16]) & 6.7 [2.6, 15.9] \\ % source: results/error_analysis.md
+\cat{generic\_no\_content} & 0 (0\%) & 4 (7\% [3, 16]) & 6.7 [2.6, 15.9] \\ % source: results/error_analysis.md
+\cat{correct\_and\_useful} & 3 (5\%) & 3 (5\% [2, 14]) & 5.0 [1.7, 13.7] \\ % source: results/error_analysis.md
+\cat{wrong\_move\_judgement} & 15 (25\%) & 1 (2\% [0, 9]) & 3.3 [0.9, 11.4] \\ % source: results/error_analysis.md
+\cat{recites\_engine} & 0 (0\%) & 0 (0\% [0, 6]) & 0.0 [0.0, 6.0] \\ % source: results/error_analysis.md
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Repetition is the dominant failure.}
+In the random half, 62\% of comments [49, 73] are repetition loops, % source: results/error_analysis.md
+and only 5\% [2, 14] are both correct and useful. % source: results/error_analysis.md
+Loops occur in every move class: 18 of 28 best moves and 11 of 17 good moves have a loop as primary
+label, as do 14 of 37 mistakes. % source: results/error_analysis.md (by move class)
+This matches the low distinct-2 of greedy decoding (6.9\%). % source: results/kaggle_v5/test_results.md
+
+\paragraph{The checker catches move judgements, which are rare.}
+Wrong move judgements are a quarter of the flagged half (15 of 60) % source: results/error_analysis.md
+but appear in only 1 random comment as the primary label (2\%, [0, 9]). % source: results/error_analysis.md
+All 16 primary wrong judgements are on inaccuracies, mistakes or blunders, none on best or good
+moves. % source: results/error_analysis.md (primary x move class)
+The typical case is an opening ``!'' on a bad move: 37 labelled comments start with ``!'', carry
+\cat{wrong\_move\_judgement} as primary or secondary label, and are on an inaccuracy, mistake or
+blunder; 35 of them are in the flagged half and 2 in the random half. % source: results/error_analysis.md
+So the checker finds what it was designed to find, and this error is not frequent in random output.
+
+\paragraph{What the checker cannot see.}
+The most frequent problems are invisible to the metric. A loop or an empty comment makes no false
+move judgement, so it counts as a comment without false claims, and a comment that is true but
+misses the point of the move is counted as correct. In the random half, \cat{misses\_main\_point} is
+a primary or secondary label for 45\% of comments [33.1, 57.5]. % source: results/error_analysis.md
+It was also used as the \emph{secondary} label on loops when the move had a clear point (a capture
+to answer, a mate to deliver) that the comment never reached; repetition loops are the most common
+primary label among comments with this secondary label. % source: data/annotations/error_labels.csv (primary x secondary; not in results/)
+The low false-claim rate of Flan-T5 is therefore partly a consequence of a model that commits to few
+claims. Its coverage, 43.2\%, % source: results/kaggle_v5/test_results.md
+means more than half of its comments have no checkable main claim at all.
+
+\paragraph{Errors the checker does not model.}
+Invented tactics (7\% [3, 16] of the random half) % source: results/error_analysis.md
+and wrong pieces or squares (8\% [4, 18]) % source: results/error_analysis.md
+are about forks, pins and threats, kinds that are outside the main metric. Eleven of the 114 notes record a
+self-contradiction or an incoherent comment, % source: results/error_analysis.md (from the notes)
+a category of error no claim-level check can catch, since each half of the comment may be checkable
+on its own. In 31 notes the comment names the engine's best move, % source: results/error_analysis.md (from the notes)
+usually inside a suggestion (``\ldots better to play X''), which the checker does not verify.
+
+\subsection{Qualitative analysis}
+
+The examples below are Flan-T5 outputs (no human comment is quoted).
+
+\paragraph{Loops.} The most common output pattern begins with ``!'' and repeats an uncertainty
+phrase: \model{! I'm not sure why he played this, but I'm not sure if it was a mistake. I'm not sure
+if it was a mistake, but I'm not sure.} % source: error sample, game_1936 / 44 / black
+The move was the engine's choice, so the ``!'' is a true move-quality claim. The checker also reads
+the hedged ``mistake'' as a judgement and calls it false, which put this comment in the flagged
+half: an extraction error of the kind the hand labels found in human text. Either way the comment
+says nothing about the move.
+
+\paragraph{Self-contradiction.} \model{h6 is a good move, but it is not a good move.} % source: error sample, game_17880 / 9 / black
+The move was the engine's choice, so the first clause is a true move-quality claim. The negated
+clause is not extracted as a claim, so the checker counts this comment as correct.
+
+\paragraph{Right idea, wrong piece.} \model{! pinning the rook to the king.} % source: error sample, game_26721 / 21 / white
+The move does create a pin, but on a bishop. Because pin claims are checked leniently (some pin
+exists), the checker accepts this pin claim: the right concept is grounded, the wrong object is not.
+The ``!'' on what was an inaccuracy is, correctly, a false claim.
+
+\paragraph{Invented tactics.} \model{?? I thought that he would have a mate in two, but I thought that
+he would have a mate in three.} % source: error sample, game_60067 / 23 / black
+No mate exists, and the checker calls the mate claim false, but mate claims count only when
+verified true; the comment is flagged by its ``??'', too harsh for a mistake. The wording is hypothetical (``I thought that he
+would''), exactly the construction that caused most extraction errors in the hand labels
+(Section~\ref{sec:checker}). A checker that skipped hypotheticals would miss this invented mate, and
+one that counted them would penalise correct ``if \ldots then'' analysis in human comments.
+
+\subsection{Failure modes}
+
+Three failure modes stand out. \textbf{(1) Degenerate decoding} into frequent forum phrases
+(Section~\ref{sec:decoding}). \textbf{(2) Hedged non-commitment}: the model imitates forum hedging
+(``I'm not sure why'') instead of using the engine facts, which keeps the false-claim rate low and
+the usefulness lower. \textbf{(3) Ungrounded tactical vocabulary}: ``pin'', ``skewer'' and ``mate''
+appear with the right flavour but the wrong object, and are checked only leniently. Move judgements, the one error class the main metric
+measures well, are the least frequent of the serious errors in random output.
+
+% ---------------------------------------------------------------------------
+\section{Discussion}
+% ---------------------------------------------------------------------------
+
+\paragraph{Insights.}
+Three results recur. First, in three separate comparisons a reference-overlap metric improves while
+factuality gets worse: removing the engine features (chrF), raising the learning rate (chrF), and
+beam search with nr3 (BLEU, BERTScore). % source: results/kaggle_v5/ablations_subset3000.md, results/kaggle_b/beam4_nr3_vs_greedy.md
+Second, validation loss chose the less factual learning rate. Third, a precise checker with low
+coverage needs an error analysis next to it: most failures are outside what it measures.
+
+\subsection{Limitations}\label{sec:limits}
+
+\begin{itemize}\setlength\itemsep{0pt}
+\item \textbf{Concept leakage.} Concepts are LLM labels derived from the reference comment. The
+final models use them, so their reference-overlap scores are upper bounds. The ablation suggests
+their factuality does not depend on them, but this was not measured on the final models.
+\item \textbf{Incomplete tuning.} The learning rate was not selected by a sweep
+(Section~\ref{sec:results}), and Qwen trained for 1 epoch against 3 for Flan-T5, so the model
+comparison mixes architecture and budget.
+\item \textbf{Ablation budget.} Ablations train for 1 epoch on a 15,001-row subset % source: NOTES.md (Reduced plan, final version)
+and are tested on 3,000 rows, with one seed each: the paired tests cover test-row variation, not
+training variation.
+\item \textbf{The $\pm$1000 cap.} Clipping makes a move from an already losing position that allows
+mate in one a \emph{mistake}, not a blunder, and in clearly won or lost positions most moves become
+``good''. % source: data/annotations/error_labels.csv (note on game_44016); NOTES.md (Step 0)
+The hand labels also record a mate-in-three blunder classed as a mistake (centipawn loss 130). % source: NOTES.md (Hand labels: results)
+\item \textbf{The 4-ply window.} Material won beyond the move plus 4 plies of the engine line is not
+seen: of the checker's three errors on real claims, two were material won outside this window and
+one a mate further away than it checks. % source: NOTES.md (Hand labels: results)
+\item \textbf{Claim extraction.} Hypotheticals, variations and negations are extracted as claims,
+hence check, mate and material count only when verified. The validation used human and retrieved
+text, and 15 claims per kind only bound an error rate to about 20\% at 95\%. % source: NOTES.md (Factuality metric, small sample)
+\item \textbf{Noisy references.} Forum comments are informal, diverse and sometimes wrong
+(11.4\% contain a false main claim), % source: results/kaggle_v5/test_results.md
+which limits every reference-overlap metric.
+\item \textbf{Error-analysis scale.} 120 comments, one annotator, no agreement measure; the
+random-half intervals are wide (49\% to 73\% for the loop rate). % source: results/error_analysis.md
+\end{itemize}
+
+\paragraph{Ethical considerations.}
+The data are public forum-style comments of unstated origin (the dataset card names no source); we commit no comment text (only row ids and
+labels) and quote none here. Confident false judgements can mislead learners; the demo shows the checker's verdict on every
+claim. The LLM concept
+labels were not validated. Compute was a few hours of free-tier GPUs.
+
+% ---------------------------------------------------------------------------
+\section{Conclusion and Future Work}
+% ---------------------------------------------------------------------------
+
+Grounding a small generator in engine features makes its checkable claims more reliable than those
+of the human comments it learns from: Flan-T5-base has a false-claim rate of 7.9\% against 11.4\% % source: results/kaggle_v5/test_results.md
+for humans and 29.1\% for a Qwen2.5-0.5B LoRA model trained more briefly. % source: results/kaggle_v5/test_results.md
+The engine features, not the leaked concepts, carry this factuality. Reference overlap and
+validation loss can both reward the less factual system. No decoding we tried bought diversity without
+factuality, and the error analysis shows why the low false-claim rate must be read with care: most
+comments are repetitive or miss the point of the move, failures that a claim checker cannot see.
+
+Future work: (1) train with an objective that rewards verified claims or penalises repetition
+(e.g.\ unlikelihood training~\citep{welleck2020unlikelihood}) rather than only fitting human
+style; (2) select checkpoints on factuality and coverage, not validation loss; (3) extend the
+checker to hypotheticals and suggested alternatives, and to deeper search than 4 plies; (4)
+complete the learning-rate sweep and train Qwen for the same budget; (5) add a second annotator
+and an informativeness judgement to the error analysis.
+
+\section*{Use of AI tools}
+I used two AI tools throughout this project, as allowed for this course. Claude (Anthropic), in a chat interface, helped me choose the topic among several ideas it suggested, plan the work, interpret intermediate results and decide what to do next (for example, keeping greedy decoding as the primary system after the pre-registered rule picked beam search). Claude Code was used in VS Code to write a large portion of the code in this repository from my instructions, and to draft this report, including the related-work search. I reviewed each component through its outputs and tests, checked the results against my expectations and asked for corrections when something was wrong.
+
+My own work was to set the direction and constraints, run all experiments on Colab and Kaggle, review the code's outputs and ask for corrections, and do the manual annotation. I labelled the 105 checker claims and the 120 comments of the error analysis myself in the labelling apps; for many of them, especially the harder cases, I discussed the label with Claude, which proposed a category, and I made the final choice, often against its suggestion. The labels are therefore single-annotator labels made with AI assistance, not fully independent human judgements.
+
+To check the AI's work, every number in this report is linked in the LaTeX source to the result file it comes from, the code is covered by automated tests, and the cited papers were checked to exist. I remain responsible for the content of this report and for any remaining errors.
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\appendix
+\section{Error categories}\label{app:categories}
+
+\begin{table}[h]
+\centering\small
+\caption{Error categories.}
+\label{tab:categories}
+\begin{tabular}{lp{0.62\linewidth}}
+\toprule
+category & definition \\
+\midrule
+\cat{correct\_and\_useful} & true and says something that matters about the move \\
+\cat{repetition\_loop} & repeats a phrase or sentence (degenerate output) \\
+\cat{generic\_no\_content} & true but empty: could be said of almost any move \\
+\cat{recites\_engine} & copies the engine fields instead of commenting \\
+\cat{invented\_tactic} & a tactic or threat (fork, pin, mate) that is not on the board \\
+\cat{wrong\_move\_judgement} & praises a bad move or condemns a good one \\
+\cat{wrong\_piece\_square\_or\_side} & a real idea with the wrong piece, square or side \\
+\cat{misses\_main\_point} & true but misses what matters (a blunder, a mate, a hanging piece) \\
+\cat{other} & another problem, described in the note \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+\end{document}
