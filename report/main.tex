@@ -1,7 +1,7 @@
 \documentclass[11pt,a4paper]{article}
 
 % Every number in the text is followed by a "% source: <file>" comment (results/ or NOTES.md).
-% Figures: results/figures/ (graphicspath below). On Overleaf, upload the figure to report/figures/.
+% The only figure (decoding trade-off) is drawn with pgfplots: no image files needed.
 
 \usepackage[T1]{fontenc}
 \usepackage[utf8]{inputenc}
@@ -34,8 +34,8 @@ Chess commentary generators are judged mostly by their overlap with human commen
 nothing about whether a comment is true of the position. We study move-by-move commentary
 grounded in Stockfish analysis. Each input gives the position, the move and engine features
 (move quality, centipawn loss, best move, material along the engine line, forks and pins). We
-fine-tune Flan-T5-base and Qwen2.5-0.5B (LoRA) on a game-level re-split of a public GameKnot
-commentary dataset and compare them with a template and a retrieval baseline. We also build a
+fine-tune Flan-T5-base and Qwen2.5-0.5B (LoRA) on a game-level re-split of a public dataset of
+forum-style move comments and compare them with a template and a retrieval baseline. We also build a
 rule-based factuality checker and validate it on hand-labelled claims. The checker's main metric
 covers move-quality judgements and move notation, on which it agreed with every hand label.
 Flan-T5 makes fewer false claims than the human comments themselves (false-claim rate 7.9\% vs
@@ -134,7 +134,8 @@ intervals on small labelled samples use the Wilson score interval~\citep{wilson1
 \subsection{Data}\label{sec:data}
 
 We use \texttt{pilipolio/chess-positions-concepts}~\citep{pilipolio2024dataset}, move-by-move
-comments written by GameKnot users. It has 97,995 % source: NOTES.md (Phase 1, sizes)
+comments in the style of forum annotations (similar to the GameKnot commentary
+of~\citet{jhamtani2018chess}); the dataset card is empty and does not name the source. It has 97,995 % source: NOTES.md (Phase 1, sizes)
 commented moves from 12,552 % source: NOTES.md (Phase 1, split leak)
 games. Each row gives the position before and after the move, the move in SAN, the human comment and
 a list of ``concepts'' (12 % source: NOTES.md (Phase 1, concepts)
@@ -191,19 +192,21 @@ dataset: best 40.9\%, good 30.1\%, inaccuracy 9.7\%, mistake 12.8\%, blunder 6.5
 \subsection{Input format}
 
 The input is one line of text shared by both models, for example:
-\begin{quote}\small\ttfamily
-comment on this chess move | position: <FEN> | move: 29... Nc2 (black knight) | engine: mistake,
-loss 105 cp, eval 536 -> 431 for the mover, best Nb3, reply Qc1 | line: wins bishop | fork: queen,
-rook | pins: 1 by the mover | concepts: fork % source: NOTES.md (Step 3, input text)
+\begin{quote}\footnotesize\ttfamily\raggedright
+comment on this chess move | position: <FEN> | move: 29... Nc2 (black knight) |\\
+engine: mistake, loss 105 cp, eval 536 -> 431 for the mover, best Nb3, reply Qc1 |\\
+line: wins bishop | fork: queen, rook | pins: 1 by the mover | concepts: fork % source: NOTES.md (Step 3, input text)
 \end{quote}
 The \emph{engine} block (engine, line, fork, pins) and the \emph{concepts} block can be switched off
-for ablations. Inputs average 122 T5 tokens (maximum 171, limit 256); 0.37\% of targets exceed the 128-token limit. % source: NOTES.md (Step 3, input text)
+for ablations. Inputs average 122 T5 tokens (maximum 171, limit 256); % source: NOTES.md (Step 3, input text)
+0.37\% of targets exceed the 128-token limit. % source: NOTES.md (Step 3, input text)
 
 \subsection{Models and training}\label{sec:models}
 
 \paragraph{Baselines.}
 The \emph{template} baseline writes one rule-based sentence from the engine features (``Blunder:
-drops the knight after Qxd4.'', ``A mistake, Nf3 was better.''). The \emph{retrieval} baseline
+drops the knight after Bxc1.'', % source: results/kaggle_v5/predictions/template.parquet, row game_10188 / 23 / white
+``A mistake, exf6 was better.''). % source: results/kaggle_v5/predictions/template.parquet, row game_10036 / 13 / white The \emph{retrieval} baseline
 returns the comment of an exact (position, move) match in the training data when one exists;
 otherwise, among training moves with the same move class, piece, capture and check, the comment of
 the most similar board after the move (cosine similarity of one-hot piece encodings).
@@ -289,6 +292,25 @@ and every comparison we claim uses a paired bootstrap test on the same rows.
 % ---------------------------------------------------------------------------
 \section{Experiments and Results}\label{sec:results}
 % ---------------------------------------------------------------------------
+
+\subsection{Setup and hyperparameter tuning}
+
+What was tuned, and what was not:
+\begin{itemize}\setlength\itemsep{0pt}
+\item \textbf{Learning rate.} A sweep over $3\times10^{-5}$, $10^{-4}$ and $3\times10^{-4}$ for
+Flan-T5-base at 3 epochs was planned; the compute budget (free GPU quota) ended it after the first
+run, % source: NOTES.md (Compute limit)
+so the final model's $3\times10^{-5}$ was not selected. The only learning-rate comparison is
+$3\times10^{-5}$ vs $10^{-4}$ at the ablation budget (Section~\ref{sec:ablations}). Qwen uses the
+standard LoRA rate $2\times10^{-4}$, untuned. % source: NOTES.md (After the task-2 review)
+\item \textbf{Epochs and checkpoint.} The final Flan-T5 trains for 3 epochs and keeps the checkpoint
+with the lowest validation loss. Its validation loss was 3.047 after 0.9 epochs and 2.943 at the end, % source: NOTES.md (Task 3: ablation setup)
+so most of the gain comes in the first epoch; this justified 1-epoch budgets for the ablations and
+for Qwen.
+\item \textbf{Decoding.} Six decodings were compared on 3,000 test rows, and the last three were
+judged by a rule fixed before their results (Section~\ref{sec:decoding}).
+\item \textbf{Fixed, not tuned:} LoRA rank and target layers, batch size, warm-up and weight decay.
+\end{itemize}
 
 \subsection{Main results}
 
@@ -446,7 +468,7 @@ beam 4 + nr3 & 25.3 & +16.8 {\scriptsize[+14.9, +18.6]} & 20.6 & 11.0 \\ % sourc
 \node[anchor=north west, font=\scriptsize] at (axis cs:6.7,8.6) {greedy};
 \node[anchor=west, font=\scriptsize] at (axis cs:13.6,8.6) {greedy+nr3};
 \node[anchor=west, font=\scriptsize] at (axis cs:13.6,11.6) {greedy+nr3+rp};
-\node[anchor=south east, font=\scriptsize] at (axis cs:7.9,24.5) {beam 4};
+\node[anchor=west, font=\scriptsize] at (axis cs:9.0,23.4) {beam 4};
 \node[anchor=south west, font=\scriptsize] at (axis cs:20.6,25.3) {beam 4+nr3};
 \node[anchor=south, font=\scriptsize] at (axis cs:68.7,19.5) {top-$p$ 0.9};
 \node[anchor=south, font=\scriptsize] at (axis cs:78.1,11.4) {human};
@@ -505,8 +527,7 @@ annotator (the author) labelled all comments.
 \subsection{Quantitative results}
 
 Table~\ref{tab:errors} gives the primary categories per half, and the share of random-half comments
-where each category is the primary \emph{or} the secondary label. Figure~\ref{fig:errors} shows the
-pooled counts over all 120 comments, which over-weight the flagged half.
+where each category is the primary \emph{or} the secondary label.
 
 \begin{table}[t]
 \centering\small
@@ -532,14 +553,6 @@ category & flagged ($n$=60) & random ($n$=60) & random ($n$=60) \\
 \bottomrule
 \end{tabular}
 \end{table}
-
-\begin{figure}[t]
-\centering
-\includegraphics[width=0.62\linewidth]{error_categories.png}
-\caption{Primary error categories over all 120 labelled comments (pooled halves; the flagged half
-over-represents \cat{wrong\_move\_judgement}). Unbiased rates are in Table~\ref{tab:errors}.}
-\label{fig:errors}
-\end{figure}
 
 \paragraph{Repetition is the dominant failure.}
 In the random half, 62\% of comments [49, 73] are repetition loops, % source: results/error_analysis.md
@@ -671,7 +684,7 @@ random-half intervals are wide (49\% to 73\% for the loop rate). % source: resul
 \end{itemize}
 
 \paragraph{Ethical considerations.}
-The data are public forum comments by GameKnot users; we commit no comment text (only row ids and
+The data are public forum-style comments of unstated origin (the dataset card names no source); we commit no comment text (only row ids and
 labels) and quote none here. Confident false judgements can mislead learners: the false-claim rate
 makes this measurable, and the demo shows the checker's verdict on every claim. The LLM concept
 labels were not validated. Compute was a few hours of free-tier GPUs.
