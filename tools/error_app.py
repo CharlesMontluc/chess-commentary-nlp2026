@@ -73,6 +73,7 @@ def highlighted(comment: str, row: dict) -> tuple[str, list[dict]]:
 
 
 def go_to(i: int, n: int) -> None:
+    """Move to row i, kept within the sheet."""
     st.session_state.i = max(0, min(n - 1, i))
 
 
@@ -92,6 +93,7 @@ def save(i: int) -> None:
 
 
 def main() -> None:
+    """The labelling page: one comment with its boards and engine data, the category inputs and navigation."""
     st.set_page_config(page_title="Error analysis", layout="wide")
     st.markdown(CSS, unsafe_allow_html=True)
     sheet = load_sheet(SHEET)

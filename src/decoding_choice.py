@@ -20,6 +20,7 @@ def choose_decoding(results: dict, model: str, candidates: list[str], min_ratio:
     scores = results["scores"]
 
     def point(decoding: str, metric: str) -> float:
+        """Point estimate of a metric for the model with this decoding, on all rows."""
         return float(scores[f"{model}[{decoding}]"]["all"][metric][0])
 
     floor = min_ratio * point("greedy", "distinct_2")
@@ -32,6 +33,7 @@ def choose_decoding(results: dict, model: str, candidates: list[str], min_ratio:
 
 
 def main() -> None:
+    """Command line: apply the decoding-choice rule of the config to a decoding report and write the choice (json)."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("results", type=Path, help="report of the decoding comparison (json)")
     parser.add_argument("--model", default="flan-t5-base_lr3e-05")

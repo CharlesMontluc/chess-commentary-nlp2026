@@ -12,6 +12,7 @@ BAD_MOVE_LABELS = {"blunder": "Blunder", "mistake": "A mistake", "inaccuracy": "
 
 
 def _most_valuable(pieces: list[str]) -> str:
+    """The most valuable piece name of the list (order of PIECE_ORDER)."""
     return min(pieces, key=PIECE_ORDER.index)
 
 

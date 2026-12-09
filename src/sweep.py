@@ -32,10 +32,12 @@ COLUMNS = [("chrf", "chrF", 1), ("bleu", "BLEU", 1), ("rouge_l", "ROUGE-L", 100)
 
 
 def _fmt(metrics: dict, key: str, scale: float) -> str:
+    """A metric scaled to one decimal, or "-" if missing."""
     return f"{metrics[key] * scale:.1f}" if key in metrics else "-"
 
 
 def read_log(run: Path) -> list[dict]:
+    """The entries of a run's log.jsonl (empty if there is none)."""
     path = run / "log.jsonl"
     return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 

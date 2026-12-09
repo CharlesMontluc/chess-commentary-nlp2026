@@ -50,10 +50,12 @@ def compare_precisions(model, tokenizer, sources: list[str], targets: list[str],
 
 
 def is_safe(report: dict, tolerance: float) -> bool:
+    """fp16 is safe: finite losses and gradients, and a relative loss difference within the tolerance."""
     return report["finite"] and report["finite_grads"] and report["max_relative_difference"] <= tolerance
 
 
 def main() -> None:
+    """Command line: compare fp16 and fp32 losses and gradients on a few batches and print the verdict."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--config", default=DEFAULT_CONFIG, type=Path)
     parser.add_argument("--section", default="training_qwen")

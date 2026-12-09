@@ -78,6 +78,7 @@ def analyse_fen(fen: str, mate_cp: int = 1000) -> Analysis:
 
 
 def _analyse_chunk(args: tuple[list[str], int]) -> list[dict]:
+    """Analyse a chunk of FENs in one worker process: one feature dict per FEN."""
     fens, mate_cp = args
     return [{"fen": f, **vars(analyse_fen(f, mate_cp))} for f in fens]
 

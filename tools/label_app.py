@@ -44,6 +44,7 @@ def test_rows() -> dict[tuple, dict]:
 
 
 def missing(value) -> bool:
+    """True for None and NaN (missing values after a parquet round trip)."""
     return value is None or value != value  # NaN after parquet
 
 
@@ -53,6 +54,7 @@ def move_number_text(board: chess.Board, san: str) -> str:
 
 
 def lichess(fen: str) -> str:
+    """Lichess analysis-board URL of a FEN."""
     return "https://lichess.org/analysis/standard/" + fen.replace(" ", "_")
 
 
@@ -87,6 +89,7 @@ def line_san(board: chess.Board, ucis) -> str:
 
 
 def names(values) -> str:
+    """A comma-separated list of the values, or "none"."""
     values = [str(v) for v in (values if values is not None else [])]
     return ", ".join(values) if values else "none"
 
@@ -118,6 +121,7 @@ def engine_table(row: dict, after: chess.Board) -> str:
 
 
 def go_to(i: int, n: int) -> None:
+    """Move to claim i, kept within the sheet."""
     st.session_state.i = max(0, min(n - 1, i))
 
 
@@ -136,6 +140,7 @@ def save(i: int, n: int, label: str | None, advance: bool) -> None:
 
 
 def main() -> None:
+    """The labelling page: one claim with its comment, boards and engine data, the label inputs and navigation."""
     st.set_page_config(page_title="Factuality labels", layout="wide")
     sheet = load_sheet(SHEET)
     n = len(sheet.rows)

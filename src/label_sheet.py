@@ -22,6 +22,7 @@ BUTTON_NAMES = {"correct": "correct", "incorrect": "incorrect", "unsure": "unsur
 
 @dataclass
 class Sheet:
+    """A labelling sheet: the CSV header and its rows as dicts of strings (kept as text for an exact round trip)."""
     header: list[str]
     rows: list[dict[str, str]]
 
@@ -54,6 +55,7 @@ def set_label(sheet: Sheet, i: int, label: str | None = None, notes: str | None 
 
 
 def n_labelled(sheet: Sheet) -> int:
+    """Number of rows with a label."""
     return sum(bool(r["your_label"].strip()) for r in sheet.rows)
 
 

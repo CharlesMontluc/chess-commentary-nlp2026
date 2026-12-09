@@ -657,6 +657,9 @@ one a mate further away than it checks. % source: NOTES.md (Hand labels: results
 \item \textbf{Claim extraction.} Hypotheticals, variations and negations are extracted as claims,
 hence check, mate and material count only when verified. The validation used human and retrieved
 text, and 15 claims per kind only bound an error rate to about 20\% at 95\%. % source: NOTES.md (Factuality metric, small sample)
+Negation is ignored (``not a good move'' counts as ``good''): this affects 30 human comments % source: results/negation_check.md
+(false-claim rate 11.4\% vs 11.3\% without them), % source: results/negation_check.md
+no scored Flan-T5 claim and no validated claim. % source: results/negation_check.md
 \item \textbf{Noisy references.} Forum comments are informal, diverse and sometimes wrong
 (11.4\% contain a false main claim), % source: results/kaggle_v5/test_results.md
 which limits every reference-overlap metric.

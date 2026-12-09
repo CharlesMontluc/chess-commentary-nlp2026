@@ -313,6 +313,7 @@ src/factuality.py          claim extraction and checking against the engine
 src/metrics.py             BLEU, chrF, ROUGE-L, BERTScore, distinct-n, bootstrap tests
 src/evaluate.py            test-set evaluation and reports
 src/error_analysis.py      error-analysis sample, export and summary
+src/negation_check.py      how often the checker scores a negated move-quality claim
 src/demo.py                demo logic (engine, model loading, checker view)
 src/...                    sweep, ablation/decoding reports, labelling helpers, utilities
 tools/                     labelling apps (checker claims, error categories)
@@ -337,7 +338,10 @@ NOTES.md                   decision log
   tests cover variation across test rows, not across training runs.
 - **Checker coverage:** the checker covers only some claim types. Hypotheticals, suggested
   alternatives and anything beyond a 4-ply engine window are not verified. Its validation used
-  15 claims per kind.
+  15 claims per kind. It also ignores negation: "not a good move" is scored as a claim that the move
+  is good. This affects 30 of the 12,561 human comments (11.4% false-claim rate vs 11.3% without
+  them) and no scored Flan-T5 claim: its 111 negated phrases repeat an earlier un-negated one,
+  which is the one scored (`python -m src.negation_check`, `results/negation_check.md`).
 - **The evaluation cap:** evaluations are clipped at ±1000 centipawns. As a result, some moves
   in already decided positions are classed too mildly.
 - **Error analysis:** 120 comments, one annotator, no agreement measure, wide intervals.

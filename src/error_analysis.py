@@ -55,6 +55,7 @@ SHEET_COLUMNS = ID_COLUMNS + ["comment", "compare_system", "compare_comment"] + 
 
 
 def predictions_file(directory: Path, system: str) -> Path:
+    """Path of a system's cached generations in a predictions folder."""
     return directory / f"{system}.generations.parquet"
 
 
@@ -146,10 +147,12 @@ def set_labels(sheet: Sheet, i: int, primary: str | None = None, secondary: str 
 
 
 def n_labelled(sheet: Sheet) -> int:
+    """Number of sheet rows with a primary category."""
     return sum(bool(r["primary"].strip()) for r in sheet.rows)
 
 
 def first_unlabelled(sheet: Sheet) -> int | None:
+    """Index of the first row without a primary category, or None if all are labelled."""
     return next((i for i, r in enumerate(sheet.rows) if not r["primary"].strip()), None)
 
 
@@ -174,6 +177,7 @@ def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
 
 
 def _with_ci(k: int, n: int) -> str:
+    """"k (p% [low, high])": a count with its share and Wilson 95% interval."""
     low, high = wilson(k, n)
     return f"{k} ({100 * k / n:.0f}% [{100 * low:.0f}, {100 * high:.0f}])"
 
@@ -270,6 +274,7 @@ def primary_by_move_class(labelled: pd.DataFrame) -> pd.DataFrame:
 
 
 def markdown(table: pd.DataFrame, first: str = "category") -> str:
+    """A DataFrame as a Markdown table, the index as the first column."""
     head = "| " + first + " | " + " | ".join(map(str, table.columns)) + " |"
     lines = [head, "|---|" + "---:|" * len(table.columns)]
     return "\n".join(lines + [f"| {i} | " + " | ".join(map(str, r)) + " |" for i, r in zip(table.index, table.astype(object).to_numpy())])
@@ -372,6 +377,7 @@ def labels_for_summary(sheet_path: Path, labels_path: Path, test: pd.DataFrame, 
 
 
 def main() -> None:
+    """Command line: sample, export, rebuild or summary of the error analysis."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("command", choices=["sample", "export", "rebuild", "summary"])
     parser.add_argument("--config", default=DEFAULT_CONFIG, type=Path)

@@ -168,6 +168,7 @@ class Commenter:
     decoding: str = ""  # model.generate settings by name (demo_generation); empty for the template
 
     def comment(self, row: dict) -> str:
+        """The comment for one row: the template's, or the model's from the row's input text."""
         if self.model is None:
             return template.generate(row)
         import torch
@@ -191,6 +192,7 @@ def demo_device() -> str:
 
 
 def folder_size_mb(folder: Path) -> float:
+    """Total size of the files in a folder, in MB."""
     return sum(f.stat().st_size for f in folder.rglob("*") if f.is_file()) / 1e6
 
 
@@ -262,6 +264,7 @@ def load_commenter(checkpoint: str | Path | None, config: dict) -> Commenter:
 
 
 def reported_as(kind: str) -> str:
+    """How a claim kind counts in the metric: main metric, counted only if verified true, or reported separately."""
     if kind in MAIN_KINDS:
         return "main metric"
     if kind in VERIFIED_KINDS:
@@ -311,6 +314,7 @@ def highlight_spans(comment: str, claims: list[dict]) -> list[tuple[str, dict | 
 
 @dataclass
 class Result:
+    """Everything the page shows for one move: features row, model input, comment, checked claims and timings."""
     row: dict
     source: str
     comment: str
@@ -343,6 +347,7 @@ def comment_move(fen: str, san: str, commenter: Commenter, engine: chess.engine.
 def feature_table(row: dict) -> list[tuple[str, str]]:
     """The Stockfish features of a move, as (name, value) lines for display."""
     def score(cp, mate):
+        """An evaluation as text: mate information if there is a mate, else pawns with a sign."""
         if mate is not None:
             return "mate delivered" if mate == 0 else (f"mover mates in {mate}" if mate > 0 else f"mover gets mated in {-mate}")
         return f"{cp / 100:+.2f}"
