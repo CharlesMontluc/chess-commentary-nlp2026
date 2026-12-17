@@ -1,5 +1,9 @@
 # Engine-grounded chess commentary
 
+[![Open in Streamlit](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://chess-commentary.streamlit.app)
+[![Model on HF](https://huggingface.co/datasets/huggingface/badges/resolve/main/model-on-hf-sm.svg)](https://huggingface.co/chMoGia/chess-commentary-flan-t5-base)
+[![Report](https://img.shields.io/badge/report-PDF-red)](report.pdf)
+
 **Final report:** [report.pdf](report.pdf) (LaTeX source in [report/](report/)).
 **Hosted demo:** [chess-commentary.streamlit.app](https://chess-commentary.streamlit.app).
 **Model:** [chMoGia/chess-commentary-flan-t5-base](https://huggingface.co/chMoGia/chess-commentary-flan-t5-base) on the Hugging Face Hub.
